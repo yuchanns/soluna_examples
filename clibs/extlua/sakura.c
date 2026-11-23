@@ -92,6 +92,13 @@ ltexture(lua_State *L) {
 }
 
 static int
+ltexture_view(lua_State *L) {
+	luaL_checktype(L, 1, LUA_TUSERDATA);
+	lua_getiuservalue(L, 1, 1);
+	return 1;
+}
+
+static int
 luaopen_ext_material_sakura(lua_State *L) {
 	luaL_checkversion(L);
 	luaL_Reg l[] = {
@@ -99,6 +106,7 @@ luaopen_ext_material_sakura(lua_State *L) {
 		{ "set_texture_id", lset_texture_id },
 		{ "pass", lpass },
 		{ "texture", ltexture },
+		{ "view", ltexture_view },
 		{ "instance_size", NULL },
 		{ "hooks", NULL },
 		{ NULL, NULL },

@@ -3,7 +3,6 @@ local ltask = require "ltask"
 local file = require "soluna.file"
 local datalist = require "soluna.datalist"
 local matmask = require "soluna.material.mask"
-local mattarget = require "soluna.material.target"
 local matsakura = require "ext.material.sakura"
 
 local args = ...
@@ -168,17 +167,22 @@ for _, s in ipairs(scene.sprites) do
 	s[3] = sprites[s.name .. ".data"]
 end
 
+local function target(w, h)
+	local pass, sprite = soluna.target(w, h)
+	return { pass = pass, sprite = sprite }
+end
+
 local gbuffer = {
-	soluna.target(W, H),
-	soluna.target(W, H),
-	soluna.target(W, H),
+	target(W, H),
+	target(W, H),
+	target(W, H),
 }
-local occ = soluna.target(OCC_SIZE * 2, OCC_SIZE)
-local lit = soluna.target(W, H)
-local water = soluna.target(W, H)
-local bloom1 = soluna.target(W // 2, H // 2)
-local bloom2 = soluna.target(W // 2, H // 2)
-local final = soluna.target(W, H)
+local occ = target(OCC_SIZE * 2, OCC_SIZE)
+local lit = target(W, H)
+local water = target(W, H)
+local bloom1 = target(W // 2, H // 2)
+local bloom2 = target(W // 2, H // 2)
+local final = target(W, H)
 
 soluna.load_sounds "asset/sakura/sounds.dl"
 soluna.play_sound "water"
@@ -224,13 +228,12 @@ end
 
 resize(args.width, args.height)
 
-local function pass(target, mode, input, ...)
-	batch:add(mattarget.target(target))
+local function pass(dst, mode, input, ...)
+	batch:pass(dst.pass)
 	for i = 1, select("#", ...) do
-		batch:add(matsakura.texture((select(i, ...))))
+		batch:add(matsakura.texture((select(i, ...)).sprite))
 	end
-	batch:add(matsakura.pass(input, mode, day, time, mouse_x, mouse_y))
-	batch:add(mattarget.target())
+	batch:add(matsakura.pass(input.sprite, mode, day, time, mouse_x, mouse_y))
 end
 
 local callback = {}
@@ -260,8 +263,8 @@ function callback.frame()
 		p.y = math.floor(OY + (x + y) / 2 - p.z) - 1
 		p.sprite = sprites.petals[math.floor((u * 3 + p.sw) % 5) + 1]
 	end
-	for layer, target in ipairs(gbuffer) do
-		batch:add(mattarget.target(target))
+	for layer, dst in ipairs(gbuffer) do
+		batch:pass(dst.pass)
 		for _, s in ipairs(scene.sprites) do
 			batch:add(s[layer], OX + s.x, OY + s.y)
 		end
@@ -277,19 +280,18 @@ function callback.frame()
 				end
 			end
 		end
-		batch:add(mattarget.target())
 	end
-	batch:add(mattarget.target(occ))
+	batch:pass(occ.pass)
 	batch:add(sprites.occluder)
-	batch:add(mattarget.target())
 	pass(lit, "light", gbuffer[1], gbuffer[2], gbuffer[3], occ)
 	pass(water, "water", lit, gbuffer[3])
 	pass(bloom1, "bright", water)
 	pass(bloom2, "blur_x", bloom1)
 	pass(bloom1, "blur_y", bloom2)
 	pass(final, "grade", water, bloom1)
+	batch:pass(1)
 	batch:layer(scale, sx, sy)
-	batch:add(final)
+	batch:add(final.sprite)
 	batch:layer()
 end
 

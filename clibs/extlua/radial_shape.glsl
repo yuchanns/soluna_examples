@@ -1,7 +1,7 @@
 @vs vs
 layout(binding=0) uniform vs_params {
-	vec2 framesize;
-	float texsize;
+	vec4 framesize;
+	vec2 texsize;
 };
 
 struct sr_mat {
@@ -49,8 +49,8 @@ void main() {
 	shape0 = vec4(kind, radius, thickness, inner_softness);
 	shape1 = vec4(outer_softness, power, 0.0, 0.0);
 
-	vec2 clip = (local_pos * sr[int(position.z)].m + position.xy) * framesize;
-	gl_Position = vec4(clip.x - 1.0, clip.y + 1.0, 0.0, 1.0);
+	vec2 pos = (local_pos * sr[int(position.z)].m + position.xy) * framesize.xy;
+	gl_Position = vec4(pos + framesize.zw, 0.0, 1.0);
 }
 @end
 

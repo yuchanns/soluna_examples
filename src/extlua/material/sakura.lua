@@ -3,13 +3,11 @@ local matext = require "soluna.material.ext"
 local matsakura = require "ext.material.sakura"
 
 local ctx = ...
-local state = ctx.state
 
 matsakura.set_material_id(ctx.id)
 
 local inst_buffer = render.buffer {
 	type = "vertex",
-	usage = "stream",
 	label = "extlua-sakura-instance",
 	size = matsakura.instance_size * ctx.settings.draw_instance,
 }
@@ -24,33 +22,46 @@ bindings:sampler(0, render.sampler {
 	wrap_v = "edge",
 })
 
-local material = matext.new {
+local cobj = matext.new {
 	id = ctx.id,
 	instance_size = matsakura.instance_size,
 	inst_buffer = inst_buffer,
+	transient_buffer = ctx.transient_buffer,
 	bindings = bindings,
-	uniform = state.uniform,
-	sr_buffer = state.srbuffer_mem,
-	sprite_bank = ctx.arg.bank_ptr,
-	texture_views = state.views,
+	uniform_slot = 0,
+	sr_buffer = ctx.sr_buffer,
+	sprite_bank = ctx.bank_ptr,
 	texture_view_slot = 0,
 	hooks = matsakura.hooks,
 	blend = false,
 	label = "extlua-sakura-pipeline",
 }
 
-local textures = {}
-state.sakura_textures = textures
-
-local draw = material.draw
-
-function material.draw(ptr, n, tex)
-	local views = state.views
-	for i = 1, 3 do
-		bindings:view(i, views[(textures[i] or tex) + 1])
-		textures[i] = nil
-	end
-	draw(ptr, n, tex)
+local textures = matsakura.textures
+if not textures then
+	textures = {}
+	matsakura.textures = textures
 end
 
-return material
+local material = {}
+
+function material:reset()
+	cobj:reset()
+	for i = 1, #textures do
+		textures[i] = nil
+	end
+end
+
+function material:submit(ptr, n)
+	cobj:submit(ptr, n)
+end
+
+function material:draw(ptr, n, tv, pass)
+	for i = 1, 3 do
+		bindings:view(i, matsakura.view(textures[i] or tv))
+		textures[i] = nil
+	end
+	cobj:draw(ptr, n, tv, pass)
+end
+
+return { cobj = material }

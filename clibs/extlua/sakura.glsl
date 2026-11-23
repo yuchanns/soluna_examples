@@ -1,6 +1,6 @@
 @vs vs
 layout(binding=0) uniform vs_params {
-	vec2 framesize;
+	vec4 framesize;
 	vec2 texsize;
 };
 
@@ -13,8 +13,8 @@ flat out uint kind;
 
 void main() {
 	vec2 c = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
-	uv = c * 2.0 / abs(framesize);
-	gl_Position = vec4(uv * framesize - sign(framesize), 0.0, 1.0);
+	uv = c * 2.0 / abs(framesize.xy);
+	gl_Position = vec4(uv * framesize.xy + framesize.zw, 0.0, 1.0);
 	prm = param;
 	kind = mode;
 }
