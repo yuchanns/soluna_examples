@@ -1,6 +1,6 @@
 --
 name : water
-filename : asset/sakura/sounds/water.wav
+filename : asset/sakura/sounds/water.ogg
 group : sound
 volume : 0.5
 loop : true
@@ -8,21 +8,21 @@ stream : true
 
 --
 name : guitar_day
-filename : asset/sakura/sounds/guitar_day.wav
+filename : asset/sakura/sounds/guitar_day.ogg
 group : music
 loop : true
 stream : true
 
 --
 name : guitar_night
-filename : asset/sakura/sounds/guitar_night.wav
+filename : asset/sakura/sounds/guitar_night.ogg
 group : music
 loop : true
 stream : true
 
 --
 name : crickets
-filename : asset/sakura/sounds/crickets.wav
+filename : asset/sakura/sounds/crickets.ogg
 group : sound
 loop : true
 stream : true
