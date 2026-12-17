@@ -18,6 +18,19 @@ game engine. All rooms are visible from the start.
 - Switch between daylight, dusk, night and dawn with 1 through 4. Space toggles auto-orbit. R resets the view and player.
 - Open **Layers** to inspect the model sheets. Use Prev and Next to change models, drag the slider to expose slices, and toggle Join or Split to see the spacing.
 
+Click or tap the scene to enable sound in the browser. *Pine Reflections*
+(松间照水) has two synchronized 48-second arrangements. The music follows
+the light through dusk and dawn. Footsteps follow the walk and run animations
+on wood, stone and earth. Door sounds play as the doors open. The fountain
+grows louder as you approach and pans with the camera.
+
+The [score and synthesizer](tools/voxel_audio.py) generate all ten Ogg Vorbis
+files without samples. To render them again from the repository root, run
+
+```bash
+uv run --no-project --with numpy --with scipy --with soundfile python tools/voxel_audio.py
+```
+
 The GPU stacks horizontal slices from a single sprite per model. Each sheet
 has eight slices per row, with pairs of texels for color/material and normal/value.
 At the current yaw the renderer caches visible voxel coordinates, then reuses

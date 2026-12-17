@@ -1,0 +1,48 @@
+--
+name : day
+filename : asset/voxel/sounds/day.ogg
+group : music
+loop : true
+stream : true
+
+--
+name : night
+filename : asset/voxel/sounds/night.ogg
+group : music
+loop : true
+stream : true
+
+--
+name : door
+filename : asset/voxel/sounds/door.ogg
+
+--
+name : walk_wood
+filename : asset/voxel/sounds/walk_wood.ogg
+
+--
+name : run_wood
+filename : asset/voxel/sounds/run_wood.ogg
+
+--
+name : walk_stone
+filename : asset/voxel/sounds/walk_stone.ogg
+
+--
+name : run_stone
+filename : asset/voxel/sounds/run_stone.ogg
+
+--
+name : walk_earth
+filename : asset/voxel/sounds/walk_earth.ogg
+
+--
+name : run_earth
+filename : asset/voxel/sounds/run_earth.ogg
+
+--
+name : fountain
+filename : asset/voxel/sounds/fountain.ogg
+volume : 0
+loop : true
+stream : true

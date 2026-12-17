@@ -151,6 +151,23 @@ local function daylight(dt)
 	end
 	return sky
 end
+
+-- Both arrangements follow the same 16 bars. Keep playing through a
+-- change of light, including reversals and the wrap from dawn to day.
+soluna.load_sounds(PATH .. "sounds.dl")
+local dayMusic = assert(soluna.play_sound "day")
+local nightMusic = assert(soluna.play_sound("night", { volume = 0 }))
+dayMusic:seek(0)
+nightMusic:seek(0)
+local mix = 0
+local function music()
+	local darkness = 1 - math.abs(phase - 2) * 0.5
+	if darkness == mix then return end
+	mix = darkness
+	dayMusic:set_volume(math.cos(mix * math.pi * 0.5))
+	nightMusic:set_volume(math.sin(mix * math.pi * 0.5))
+end
+
 local spinning, study, mapOpen = false, false, false
 local byName = {}
 for i, m in ipairs(scene.models) do
@@ -288,6 +305,32 @@ local function focus(x, y)
 	return clamp(x, 7, 72), clamp(y, math.min(5.68, y + 2.9), math.max(15, y - 2.9))
 end
 
+-- A landing on frames 1 and 5 of the eight-frame stride. The floor
+-- marks in the level grid come from the same tiles used for drawing.
+local walking = { w = "walk_wood", e = "walk_earth" }
+local running = { w = "run_wood", e = "run_earth" }
+local footfalls = {
+	{ pitch = 0.95, volume = 0.93 },
+	{ pitch = 1.03, volume = 0.84 },
+	{ pitch = 0.99, volume = 1.0 },
+	{ pitch = 1.06, volume = 0.87 },
+	{ pitch = 0.93, volume = 0.95 },
+	{ pitch = 1.01, volume = 0.91 },
+}
+local foot = 0
+local function land()
+	local x, y = round(player.x) + 1, round(player.y) + 1
+	local surface = scene.grid[y]:sub(x, x)
+	local sound
+	if speed > 3.6 then
+		sound = running[surface] or "run_stone"
+	else
+		sound = walking[surface] or "walk_stone"
+	end
+	foot = foot % #footfalls + 1
+	soluna.play_sound(sound, footfalls[foot])
+end
+
 local function advance(dt)
 	local p, c = player, camera
 	while dt > 0 do
@@ -304,7 +347,9 @@ local function advance(dt)
 			if t == 1 then
 				p.x, p.y = p.tx, p.ty
 			end
-			gait = (gait + dist * t * 0.38) % 1
+			local stride = gait + dist * t * 0.38
+			if floor(gait * 2 - 0.25) ~= floor(stride * 2 - 0.25) then land() end
+			gait = stride % 1
 		else
 			speed = 0
 		end
@@ -366,7 +411,12 @@ local function gather()
 					and y < H - yClip + b.high
 				then
 					local m = b.model
-					if b.open and (b[1] - player.x) ^ 2 + (b[2] - player.y) ^ 2 < 1.7 then m = b.open end
+					if b.open then
+						local near = (b[1] - player.x) ^ 2 + (b[2] - player.y) ^ 2 < 1.7
+						if near and not b.isOpen then soluna.play_sound "door" end
+						b.isOpen = near
+						if near then m = b.open end
+					end
 					m.count = m.count + 1
 					m.placements[m.count] = b
 					b.x, b.y = x, y
@@ -656,6 +706,29 @@ for y, line in ipairs(scene.grid) do
 	end
 end
 
+-- Project the listener-to-fountain vector onto the camera's right axis.
+-- The sound follows the player, even when the camera stops at a map edge.
+local water = assert(soluna.play_sound "fountain")
+local volume, pan = 0, 0
+local function fountainSound()
+	local dx, dy = fountain[1] - player.x, fountain[2] - player.y
+	local d2 = dx * dx + dy * dy
+	if d2 >= 49 and volume == 0 then return end
+	local amount = clamp((7 - math.sqrt(d2)) / 6, 0, 1)
+	local v = 0.82 * amount * amount * (3 - 2 * amount)
+	if volume ~= v then
+		volume = v
+		water:set_volume(v)
+	end
+	if v > 0 then
+		local p = clamp((dx * X + dy * Y) / 190, -0.72, 0.72)
+		if p ~= pan then
+			pan = p
+			water:set_pan(p)
+		end
+	end
+end
+
 local function hud()
 	batch:layer(scale, sx, sy)
 	batch:add(line, 0, 0)
@@ -830,6 +903,8 @@ function callback.frame()
 	end
 	local dir = surfaces()
 	local light = daylight(dt)
+	music()
+	fountainSound()
 	shadows(light, dir)
 	lights(light)
 	relight(light)
