@@ -62,4 +62,5 @@ end
 return function(objdeps)
 	objdeps[#objdeps + 1] = compile_shader("clibs/extlua/radial_shape.glsl", "radial_shape.glsl.h")
 	objdeps[#objdeps + 1] = compile_shader("clibs/extlua/sakura.glsl", "sakura.glsl.h")
+	objdeps[#objdeps + 1] = compile_shader("clibs/extlua/voxel.glsl", "voxel.glsl.h")
 end

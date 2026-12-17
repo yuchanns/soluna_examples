@@ -6,6 +6,27 @@ A set of demos to show how to use [soluna](https://github.com/cloudwu/soluna).
 
 <https://yuchanns.github.io/soluna_examples/>
 
+### [Voxel Courtyard](https://yuchanns.github.io/soluna_examples/games/voxel/)
+
+Explore a complete 80 × 21 first floor exported from a fresh NetHack run.
+The scene uses the courtyard art from nh.soluna and runs independently of the
+game engine. All rooms are visible from the start.
+
+- Drag horizontally to orbit. Release to hold any angle. Q and E also turn the camera.
+- Walk with WASD or the arrow keys. Hold Shift to run. Tap a destination to run to the closest reachable tile.
+- Open **Map** to choose a destination across the level. **Tour** runs to the fountain, then to the staircase on the next trip.
+- Switch between daylight, dusk, night and dawn with 1 through 4. Space toggles auto-orbit. R resets the view and player.
+- Open **Layers** to inspect the model sheets. Use Prev and Next to change models, drag the slider to expose slices, and toggle Join or Split to see the spacing.
+
+The GPU stacks horizontal slices from a single sprite per model. Each sheet
+has eight slices per row, with pairs of texels for color/material and normal/value.
+At the current yaw the renderer caches visible voxel coordinates, then reuses
+them across placements and depth, color, normal and emission passes. The wind
+updates a separate foliage atlas. Floor tiles are projected onto horizontal
+planes with vertical edges. The moving character uses eight-direction animation.
+The four channels in `sun.png` store ground shadows at 32 samples per tile,
+one channel per lighting preset. The renderer adds dynamic shadows and local lights.
+
 ## Run Locally
 
 ### 1. Initialize submodules
@@ -41,6 +62,13 @@ Other examples:
 ```
 
 On Linux, the built binary is usually at `soluna/bin/linux/release/soluna`.
+
+Voxel Courtyard also needs its native material module. On Linux, from the repository root, run
+
+```bash
+luamake -mode release extlua_voxel
+"$SOLUNA_BIN" src/voxel.game "cpath=$PWD/src/bin/?.so"
+```
 
 ### 3. Run the website locally
 

@@ -455,6 +455,9 @@ export default async function initPlay(options: PlayOptions): Promise<void> {
   }
 
   const canvas = createCanvas()
+  if (options.assetArchivePath?.endsWith('/voxel.zip')) {
+    canvas.style.touchAction = 'none'
+  }
   const resizeHandler = setupCanvasResize(canvas)
   window.addEventListener('resize', resizeHandler)
 

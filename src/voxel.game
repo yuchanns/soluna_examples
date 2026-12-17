@@ -1,0 +1,19 @@
+entry : voxel.lua
+extlua_entry : extlua_init
+extlua_preload : extlua_voxel
+extlua_material : { voxel_put voxel_max voxel_add voxel_stack voxel_depth voxel_tex }
+extlua_material_path : "extlua/material/?.lua"
+width : 1280
+height : 720
+high_dpi : true
+window_title : "Voxel Courtyard"
+background : 0xff111a27
+texture_size : 4096
+sprite_max : 1024
+draw_instance : 16384
+batch_size : 32768
+transient_buffer : 0x800000
+sprite_sampler :
+	max_anisotropy : 0
+	min_filter : nearest
+	mag_filter : nearest

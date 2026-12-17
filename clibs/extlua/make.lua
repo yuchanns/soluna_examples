@@ -33,3 +33,18 @@ lm:dll "extlua_sakura" {
 		"build",
 	},
 }
+
+lm:dll "extlua_voxel" {
+	sources = {
+		"soluna/extlua/extlua.c",
+		"soluna/extlua/materialapi.c",
+		"clibs/extlua/voxel.c",
+	},
+	objdeps = objdeps,
+	includes = {
+		"soluna/3rd/lua",
+		"soluna/3rd",
+		"soluna/extlua",
+		"build",
+	},
+}
