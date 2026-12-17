@@ -115,6 +115,42 @@ local gt = { dhi, dlo, alb, nrm, emi }
 local gtex = { TEX_D0, TEX_D1, TEX_D2, TEX_D2, TEX_D2 }
 local presets = { scene.tod[4], scene.tod[5], scene.tod[6], scene.tod[2] }
 local angle, preset, now = 0, 1, 0
+
+-- Advance through the adjacent skies, so day to night passes through
+-- sunset and the return trip passes through dawn. Reversing mid-fade
+-- continues from the displayed sky. The shadow mask uses the same phase.
+local phase, shadowPhase = 0, 0
+local sky = {}
+local colors = { "sun", "lit", "shade", "sh_tint", "gain", "lift" }
+local scalars = { "emi", "bg_lum", "sh_str", "lamp_g", "win_g", "bloom", "expo", "sat", "vig" }
+for _, k in ipairs(colors) do sky[k] = {} end
+
+local function daylight(dt)
+	local delta = (preset - 1 - phase) % 4
+	if delta > 2 then delta = delta - 4 end
+	local step = dt / 3.6
+	if math.abs(delta) <= step then
+		phase = preset - 1
+		shadowPhase = phase
+		return presets[preset]
+	end
+	phase = (phase + (delta > 0 and step or -step)) % 4
+	local i = floor(phase)
+	local a, b = presets[i + 1], presets[(i + 1) % 4 + 1]
+	local t = phase - i
+	t = t * t * (3 - 2 * t)
+	shadowPhase = i + t
+	for _, k in ipairs(scalars) do
+		sky[k] = a[k] + (b[k] - a[k]) * t
+	end
+	for _, k in ipairs(colors) do
+		local u, v, out = a[k], b[k], sky[k]
+		for n = 1, 3 do
+			out[n] = u[n] + (v[n] - u[n]) * t
+		end
+	end
+	return sky
+end
 local spinning, study, mapOpen = false, false, false
 local byName = {}
 for i, m in ipairs(scene.models) do
@@ -490,7 +526,7 @@ local function shadows(t, dir)
 	batch:pass(drop.pass)
 	batch:add(TEX_DROP)
 	batch:add(param(PUT, 5, 35.5 * (x - y), 17.75 * (x + y) - RISE, 2.25, 0))
-	batch:add(param(PUT, 6, camera.x, camera.y, preset - 1, 2))
+	batch:add(param(PUT, 6, camera.x, camera.y, shadowPhase, 2))
 	batch:add(param(PUT, 7, X, Y, px, py))
 	batch:add(lit.push(PUT, DROP, 0, sunMask, 0, 0, 0, W, H))
 	if not study then
@@ -680,7 +716,6 @@ local function select_control(i)
 		end
 	elseif i == 7 then
 		study, mapOpen = not study, false
-		if study then preset = 1 end
 	elseif i == 8 then
 		reset()
 	elseif i == 9 then
@@ -794,7 +829,7 @@ function callback.frame()
 		if not study then advance(dt) end
 	end
 	local dir = surfaces()
-	local light = presets[preset]
+	local light = daylight(dt)
 	shadows(light, dir)
 	lights(light)
 	relight(light)

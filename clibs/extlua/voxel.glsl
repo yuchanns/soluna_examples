@@ -646,7 +646,9 @@ void main() {
 				ivec2 texel = ivec2(floor((world+4.5)*32.));
 				if (all(greaterThanEqual(texel,ivec2(0))) && all(lessThan(texel,ivec2(qr.xy)))) {
 					vec4 mask = fetch(t0,ivec2(qs.xy)+texel);
-					sh_ao.x = max(sh_ao.x,mask[int(f6.z)]);
+					int slot = int(f6.z) & 3;
+					float baked = mix(mask[slot], mask[(slot+1)&3], fract(f6.z));
+					sh_ao.x = max(sh_ao.x, baked);
 				}
 			}
 			frag_color = vec4(sh_ao.x, sh_ao.y, 0.0, 1.0);
@@ -790,7 +792,7 @@ void main() {
 			float sD = fetch(t5, clamp(frag + ivec2(0, 1), ivec2(0), ivec2(RES) - 1)).r;
 			float s_avg = (s0.r * 2.0 + sL + sR + sU + sD) / 6.0;
 			// Clean 2-band pixel-art shadow feather: soft translucent outer edge + grounded inner core
-			float cast_sh = s_avg < 0.14 ? 0.0 : (s_avg < 0.54 ? 0.48 : 0.92);
+			float cast_sh = .48*smoothstep(.07, .23, s_avg) + .44*smoothstep(.40, .70, s_avg);
 			float ao_sh = s0.g;
 			if (em.r + em.g + em.b > 0.08) { cast_sh = 0.0; ao_sh = 0.0; }
 			float sh2d = clamp(max(cast_sh * f0.z, ao_sh * f0.w) + min(cast_sh * f0.z, ao_sh * f0.w) * 0.25, 0.0, 1.0);
