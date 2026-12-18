@@ -1,4 +1,4 @@
-"""松间照水 / Pine Reflections. Render the Courtyard score and foley without samples.
+"""松间照水 / Pine Reflections. Render the Courtyard score, door and fountain.
 
 uv run --no-project --with numpy --with scipy --with soundfile python tools/voxel_audio.py
 """
@@ -210,26 +210,6 @@ def knock(t, modes):
     return sum(v * np.sin(TAU * f * t) * np.exp(-t / d) for f, v, d in modes)
 
 
-def foot(run, floor, rng):
-    wood = floor == "wood"
-    # Low sole impact, then a softer toe and a scuff. Less roll in a run.
-    t = time(0.27 if run else 0.36)
-    heel = (145 if run else 166) - 21 * wood
-    x = np.sin(TAU * (heel * t + 0.98 * (1 - np.exp(-t * 80)))) * np.exp(-32 * t)
-    x += 0.43 * noise(t, 164, 535, rng) * np.exp(-43 * t)
-    if wood:
-        x += knock(t, [(275, 0.46, 0.052), (510, 0.24, 0.029), (804, 0.19, 0.016)])
-    else:
-        x += 0.31 * noise(t, 780, 3700, rng) * np.exp(-72 * t)
-    u = np.maximum(0, t - (0.029 if run else 0.058))
-    x += rise(u, 0.005) * (0.56 * noise(t, 252, 830, rng) + 0.28 * noise(t, 1420, 4310, rng)) * np.exp(-u * 44)
-    x += (0.13 if wood else 0.23) * noise(t, 1180, 6200, rng) * rise(t, 0.017) * np.exp(-t * 18)
-    if floor == "earth":
-        x = signal.sosfilt(signal.butter(2, 1250, fs=FS, output="sos"), x)
-        x += 0.33 * noise(t, 540, 3100, rng) * rise(t, 0.01) * np.exp(-t * 21)
-    return x * rise(t, 0.0016) * rise(t[-1] - t, 0.045) * (0.178 if run else 0.124)
-
-
 def door(rng):
     t = time(0.98)
     x = np.zeros_like(t)
@@ -286,8 +266,5 @@ if __name__ == "__main__":
     write("day", day * gain)
     write("night", night * gain)
     random = np.random.default_rng(487)
-    for gait in ("walk", "run"):
-        for floor in ("stone", "wood", "earth"):
-            write(gait + "_" + floor, foot(gait == "run", floor, random))
     write("door", door(random))
     write("fountain", fountain(random))

@@ -181,9 +181,10 @@ local slices, spread = sample.layers, true
 
 -- Movement uses a fixed world grid. Convert physical keys into the nearest
 -- walk direction in the current view. The actual camera angle stays continuous.
+local stair
 local player, camera, keys = {}, {}, {}
 local route, queue, prev = {}, {}, {}
-local count, speed, gait, heading = 0, 0, 0, 1
+local count, speed, gait, heading, foot = 0, 0, 0, 1, 0
 local function clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
 local entry = true
 local function cycleModel(delta)
@@ -196,9 +197,10 @@ local function reset()
 	angle, preset, spinning, study, mapOpen = 0, 1, false, false, false
 	sample = byName.facade_timber_ew
 	slices, spread = sample.layers, true
-	count, speed, gait, heading = 0, 0, 0, 1
+	count, speed, gait, heading, foot = 0, 0, 0, 1, 0
 	local x, y = scene.start[1], scene.start[2]
 	player.x, player.y, player.tx, player.ty = x, y, x, y
+	player.goalX, player.onSteps = x, false
 	camera.x, camera.y = x + 1.68, y + 1.68
 	entry = true
 	camera.vx, camera.vy = 0, 0
@@ -208,10 +210,18 @@ reset()
 local function walkable(x, y)
 	if x < 0 or x >= 80 or y < 0 or y >= 21 then return false end
 	local code = scene.grid[y + 1]:byte(x + 1)
-	return code ~= 32 and code ~= 35 and code ~= 70
+	return code ~= 32 and code ~= 35 and code ~= 70 and code ~= 62
+end
+
+-- The down stair is a dead end on this floor. Its top tread faces west.
+-- Treat the other edges as solid, including when cutting a diagonal corner.
+local function downStair(x, y)
+	return x == stair[1] and y == stair[2]
 end
 
 local function canStep(x, y, dx, dy)
+	if downStair(x, y) then return dx == -1 and dy == 0 end
+	if downStair(x + dx, y + dy) then return dx == 1 and dy == 0 end
 	return walkable(x + dx, y + dy) and (dx == 0 or dy == 0 or (walkable(x, y + dy) and walkable(x + dx, y)))
 end
 
@@ -262,9 +272,10 @@ local function nextStep()
 		local a = math.atan(dv, du) - math.rad(angle) - math.pi * 0.25
 		dx, dy = round(math.cos(a)), round(math.sin(a))
 		if not canStep(x, y, dx, dy) then
-			if dx ~= 0 and walkable(x + dx, y) then
+			if dx == 0 or dy == 0 then return false end
+			if canStep(x, y, dx, 0) then
 				dy = 0
-			elseif dy ~= 0 and walkable(x, y + dy) then
+			elseif canStep(x, y, 0, dy) then
 				dx = 0
 			else
 				return false
@@ -278,6 +289,10 @@ local function nextStep()
 		return false
 	end
 	player.tx, player.ty = x + dx, y + dy
+	-- Keep route IDs integral. The sixth tread is 18 voxels past the tile centre.
+	local descending = downStair(player.tx, player.ty)
+	player.onSteps = descending or downStair(x, y)
+	player.goalX = player.tx + (descending and 18 / byName.stairs_down.scale or 0)
 	heading = round(math.atan(dy, dx) * 4 / math.pi)
 	return true
 end
@@ -307,8 +322,14 @@ end
 
 -- A landing on frames 1 and 5 of the eight-frame stride. The floor
 -- marks in the level grid come from the same tiles used for drawing.
-local walking = { w = "walk_wood", e = "walk_earth" }
-local running = { w = "run_wood", e = "run_earth" }
+local function stepSounds(gait)
+	local function surface(name)
+		local prefix = gait .. "_" .. name
+		return { prefix .. "1", prefix .. "2", prefix .. "3" }
+	end
+	return { w = surface("wood"), e = surface("earth"), ["-"] = surface("gravel"), stone = surface("stone") }
+end
+local walking, running = stepSounds("walk"), stepSounds("run")
 local footfalls = {
 	{ pitch = 0.95, volume = 0.93 },
 	{ pitch = 1.03, volume = 0.84 },
@@ -317,16 +338,12 @@ local footfalls = {
 	{ pitch = 0.93, volume = 0.95 },
 	{ pitch = 1.01, volume = 0.91 },
 }
-local foot = 0
 local function land()
 	local x, y = round(player.x) + 1, round(player.y) + 1
 	local surface = scene.grid[y]:sub(x, x)
-	local sound
-	if speed > 3.6 then
-		sound = running[surface] or "run_stone"
-	else
-		sound = walking[surface] or "walk_stone"
-	end
+	local takes = speed > 3.6 and running or walking
+	local clips = takes[surface] or takes.stone
+	local sound = clips[foot % #clips + 1]
 	foot = foot % #footfalls + 1
 	soluna.play_sound(sound, footfalls[foot])
 end
@@ -337,17 +354,21 @@ local function advance(dt)
 		local step = math.min(dt, 1 / 120)
 		dt = dt - step
 		local ox, oy = focus(p.x, p.y)
-		if p.x ~= p.tx or p.y ~= p.ty or nextStep() then
-			local desired = (keys[340] or keys[344] or count > 0) and 5.6 or 3.0
-			speed = clamp(desired, math.max(2.2, speed - step * 10), math.max(2.2, speed + step * 12))
-			local dx, dy = p.tx - p.x, p.ty - p.y
+		if p.x ~= p.goalX or p.y ~= p.ty or nextStep() then
+			if p.onSteps then
+				speed = 1.35
+			else
+				local desired = (keys[340] or keys[344] or count > 0) and 5.6 or 3.0
+				speed = clamp(desired, math.max(2.2, speed - step * 10), math.max(2.2, speed + step * 12))
+			end
+			local dx, dy = p.goalX - p.x, p.ty - p.y
 			local dist = math.sqrt(dx * dx + dy * dy)
 			local t = math.min(speed * step / dist, 1)
 			p.x, p.y = p.x + dx * t, p.y + dy * t
 			if t == 1 then
-				p.x, p.y = p.tx, p.ty
+				p.x, p.y = p.goalX, p.ty
 			end
-			local stride = gait + dist * t * 0.38
+			local stride = gait + dist * t * (p.onSteps and 0.92 or 0.38)
 			if floor(gait * 2 - 0.25) ~= floor(stride * 2 - 0.25) then land() end
 			gait = stride % 1
 		else
@@ -496,10 +517,18 @@ local function surfaces()
 		rasterize(cache, c, s, false)
 		rasterize(foliage, c, s, true)
 	end
-	local stair =
-		math.max(0, 1 - math.max(math.abs(player.x - scene.start[1]), math.abs(player.y - scene.start[2])) * 1.65)
-	pz = stair * 0.31
+	if player.onSteps then
+		-- Follow the pitch of the stone treads (4.5 voxels down per nine
+		-- across). Use the same height for depth, lighting and foot shadow.
+		local scale = byName.stairs_down.scale
+		pz = math.min(0, (stair[1] - player.x) * 0.5 - 14 / scale)
+	else
+		local dx, dy = math.abs(player.x - scene.start[1]), math.abs(player.y - scene.start[2])
+		pz = math.max(0, 1 - math.max(dx, dy) * 1.65) * 0.31
+	end
 	px, py = project(player.x, player.y, pz)
+	-- Keep the cutaway at ground level so the foreground can hide the legs.
+	local cutY = py + math.min(pz, 0) * RISE
 	local frame = speed == 0 and floor(now * 5.5) % 4 or ((speed > 3.6 and 12 or 4) + floor(gait * 8))
 	local row = frame * 16 + dir
 	local sideX = 2048 | (Y < 0 and 0 or 4096)
@@ -516,8 +545,8 @@ local function surfaces()
 				and math.min(6, (329 - gaps) / (height + math.max(sample.x, sample.y) * 62 / sample.scale))
 			or 1
 		batch:add(param(slot, 7, c, s, magnify, lift))
-		batch:add(param(slot, 6, now, px, py, study and slices or 160))
-		batch:add(param(slot, 5, pz, 0, 0, 0))
+		batch:add(param(slot, 6, now, px, cutY, study and slices or 160))
+		batch:add(param(slot, 5, math.max(0, pz), 0, 0, 0))
 		for i = 1, n do
 			local o = visible[i]
 			local f = o[6]
@@ -687,7 +716,7 @@ local hint = text(
 	W,
 	26
 )
-local chart, fountain, stair = {}, {}, {}
+local chart, fountain = {}, {}
 local panel = quad.quad(748, 269, 0xf3111c28)
 local marker = quad.quad(11, 11, 0xffff8243)
 local pathDot = quad.quad(4, 4, 0xffe9bc79)
@@ -886,7 +915,7 @@ function callback.key(code, state)
 	elseif code == 87 or code == 65 or code == 83 or code == 68 or (code >= 262 and code <= 265) then
 		if not study and not mapOpen then
 			count = 0
-			if player.x == player.tx and player.y == player.ty then nextStep() end
+			if player.x == player.goalX and player.y == player.ty then nextStep() end
 		end
 	end
 end

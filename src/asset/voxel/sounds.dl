@@ -15,30 +15,103 @@ stream : true
 --
 name : door
 filename : asset/voxel/sounds/door.ogg
+volume : 0.65
 
 --
-name : walk_wood
-filename : asset/voxel/sounds/walk_wood.ogg
+name : run_earth1
+filename : asset/voxel/sounds/run_earth1.ogg
 
 --
-name : run_wood
-filename : asset/voxel/sounds/run_wood.ogg
+name : run_earth2
+filename : asset/voxel/sounds/run_earth2.ogg
 
 --
-name : walk_stone
-filename : asset/voxel/sounds/walk_stone.ogg
+name : run_earth3
+filename : asset/voxel/sounds/run_earth3.ogg
 
 --
-name : run_stone
-filename : asset/voxel/sounds/run_stone.ogg
+name : run_gravel1
+filename : asset/voxel/sounds/run_gravel1.ogg
 
 --
-name : walk_earth
-filename : asset/voxel/sounds/walk_earth.ogg
+name : run_gravel2
+filename : asset/voxel/sounds/run_gravel2.ogg
 
 --
-name : run_earth
-filename : asset/voxel/sounds/run_earth.ogg
+name : run_gravel3
+filename : asset/voxel/sounds/run_gravel3.ogg
+
+--
+name : run_stone1
+filename : asset/voxel/sounds/run_stone1.ogg
+
+--
+name : run_stone2
+filename : asset/voxel/sounds/run_stone2.ogg
+
+--
+name : run_stone3
+filename : asset/voxel/sounds/run_stone3.ogg
+
+--
+name : run_wood1
+filename : asset/voxel/sounds/run_wood1.ogg
+
+--
+name : run_wood2
+filename : asset/voxel/sounds/run_wood2.ogg
+
+--
+name : run_wood3
+filename : asset/voxel/sounds/run_wood3.ogg
+
+--
+name : walk_earth1
+filename : asset/voxel/sounds/walk_earth1.ogg
+
+--
+name : walk_earth2
+filename : asset/voxel/sounds/walk_earth2.ogg
+
+--
+name : walk_earth3
+filename : asset/voxel/sounds/walk_earth3.ogg
+
+--
+name : walk_gravel1
+filename : asset/voxel/sounds/walk_gravel1.ogg
+
+--
+name : walk_gravel2
+filename : asset/voxel/sounds/walk_gravel2.ogg
+
+--
+name : walk_gravel3
+filename : asset/voxel/sounds/walk_gravel3.ogg
+
+--
+name : walk_stone1
+filename : asset/voxel/sounds/walk_stone1.ogg
+
+--
+name : walk_stone2
+filename : asset/voxel/sounds/walk_stone2.ogg
+
+--
+name : walk_stone3
+filename : asset/voxel/sounds/walk_stone3.ogg
+
+--
+name : walk_wood1
+filename : asset/voxel/sounds/walk_wood1.ogg
+
+--
+name : walk_wood2
+filename : asset/voxel/sounds/walk_wood2.ogg
+
+--
+name : walk_wood3
+filename : asset/voxel/sounds/walk_wood3.ogg
 
 --
 name : fountain

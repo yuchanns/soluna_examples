@@ -15,20 +15,36 @@ game engine. All rooms are visible from the start.
 - Drag horizontally to orbit. Release to hold any angle. Q and E also turn the camera.
 - Walk with WASD or the arrow keys. Hold Shift to run. Tap a destination to run to the closest reachable tile.
 - Open **Map** to choose a destination across the level. **Tour** runs to the fountain, then to the staircase on the next trip.
+  Enter the down stair from the west (left on the map). Walk back up the same way to leave. Only the first floor is playable.
 - Switch between daylight, dusk, night and dawn with 1 through 4. Space toggles auto-orbit. R resets the view and player.
 - Open **Layers** to inspect the model sheets. Use Prev and Next to change models, drag the slider to expose slices, and toggle Join or Split to see the spacing.
 
 Click or tap the scene to enable sound in the browser. *Pine Reflections*
 (松间照水) has two synchronized 48-second arrangements. The music follows
 the light through dusk and dawn. Footsteps follow the walk and run animations
-on wood, stone and earth. Door sounds play as the doors open. The fountain
-grows louder as you approach and pans with the camera.
+on creaking floorboards, gravel paths, packed earth and stone steps.
+Door sounds play as the doors open. The fountain grows louder as you approach
+and pans with the camera.
 
-The [score and synthesizer](tools/voxel_audio.py) generate all ten Ogg Vorbis
-files without samples. To render them again from the repository root, run
+The [score and synthesizer](tools/voxel_audio.py) generate the music,
+door and fountain without samples. To render them again from the repository root, run
 
 ```bash
 uv run --no-project --with numpy --with scipy --with soundfile python tools/voxel_audio.py
+```
+
+The [footstep renderer](tools/voxel_steps.py) mixes three different takes per
+surface and gait. The finished Ogg files ship with the demo. To remix them,
+place these CC0 recordings in one directory.
+
+- [Steps in wood floor](https://opengameart.org/content/steps-in-wood-floor) by mikeask, saved as `floor.wav`.
+- [Wood Creaks and Squeeks](https://freesound.org/people/Rudmer_Rotteveel/packs/28378/) by Rudmer_Rotteveel. Use the high-quality Ogg previews of V6, V7 and V9 as `506661.ogg`, `506662.ogg` and `506664.ogg`.
+- [Footsteps on Gravels #2](https://bigsoundbank.com/footsteps-on-gravels-2-s1117.html) by Joseph Sardin, saved as `stones.ogg`.
+- [Different steps](https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud) by TinyWorlds. Extract the wood, mud and gravel Ogg files.
+- [Fantozzi's Footsteps](https://opengameart.org/content/fantozzis-footsteps-grasssand-stone) by Fantozzi. Extract the sand and stone FLAC files.
+
+```bash
+uv run --no-project --with numpy --with scipy --with soundfile python tools/voxel_steps.py /path/to/recordings
 ```
 
 The GPU stacks horizontal slices from a single sprite per model. Each sheet
