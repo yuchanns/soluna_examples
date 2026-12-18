@@ -1,7 +1,7 @@
 entry : voxel.lua
 extlua_entry : extlua_init
 extlua_preload : extlua_voxel
-extlua_material : { voxel_put voxel_max voxel_add voxel_stack voxel_depth voxel_tex }
+extlua_material : { voxel_put voxel_surface voxel_add voxel_stack voxel_layers voxel_tex }
 extlua_material_path : "extlua/material/?.lua"
 width : 1280
 height : 720

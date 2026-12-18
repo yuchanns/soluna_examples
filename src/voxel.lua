@@ -14,7 +14,7 @@ local PATH <const> = "asset/voxel/"
 local scene = datalist.parse(file.load(PATH .. "scene.dl"))
 local W <const>, H <const> = 800, 450
 local RISE <const> = 43.47767245
-local PUT <const>, MAX <const>, ADD <const>, STACK <const>, DEPTH <const> = 0, 1, 2, 3, 4
+local PUT <const>, SURFACE <const>, ADD <const>, STACK <const>, LAYERS <const> = 0, 1, 2, 3, 4
 local DROP <const>, CACHE <const>, LAMP <const>, LIT <const> = 6, 7, 8, 9
 local BRIGHT <const>, BLUR_H <const>, BLUR_V <const>, GRADE <const> = 10, 11, 12, 13
 local floor <const> = math.floor
@@ -22,34 +22,25 @@ local function round(x) return floor(x + 0.5) end
 
 -- The eight columns in a model sheet are consecutive levels, not camera views.
 local function load()
-	local bundle = {}
-	local tiles = PATH .. "tiles.png"
-	for i, f in ipairs(scene.frames) do
-		bundle[i] = { name = "s" .. i, filename = tiles, cx = f[1], cy = f[2], cw = f[3], ch = f[4] }
-	end
-	for i = 0, 319 do
-		bundle[#bundle + 1] =
-			{ name = "p" .. i, filename = PATH .. "actor.png", cx = i % 16 * 64, cy = i // 16 * 64, cw = 64, ch = 64 }
-	end
+	local bundle = { { name = "tiles", filename = PATH .. "tiles.png" } }
+	-- Each row holds eight albedo frames followed by the matching normals.
+	bundle[#bundle + 1] = { name = "actor", filename = PATH .. "actor.png" }
 	for _, m in ipairs(scene.models) do
 		bundle[#bundle + 1] = { name = m.name, filename = PATH .. m.name .. ".png", x = m.x, y = m.y }
 	end
 	bundle[#bundle + 1] = { name = "sun", filename = PATH .. "sun.png" }
 	local sprites = soluna.load_sprites(bundle)
-	for i, f in ipairs(scene.frames) do
-		f.id = sprites["s" .. i]
+	-- Pack the column, row offset and half-height into one exact float.
+	for _, f in ipairs(scene.frames) do
+		f.rect = (f[1] // f[3]) | (f[2] << 4) | ((f[4] // 2) << 15)
 	end
 	for _, m in ipairs(scene.models) do
 		m.id = sprites[m.name]
 	end
-	local actor = {}
-	for i = 0, 319 do
-		actor[i] = sprites["p" .. i]
-	end
-	return actor, sprites.sun
+	return sprites.actor, sprites.sun, sprites.tiles
 end
 
-local actor, sunMask = load()
+local actor, sunMask, tiles = load()
 local HW <const>, HH <const> = W // 2, H // 2
 local function target(w, h)
 	local pass, sprite = soluna.target(w, h)
@@ -57,11 +48,8 @@ local function target(w, h)
 end
 
 local dummy = target(4, 4)
-local dhi = target(W, H)
-local dlo = target(W, H)
-local alb = target(W, H)
-local nrm = target(W, H)
-local emi = target(W, H)
+local scenePass, s0, s1, s2, s3 = soluna.target { width = W, height = H, colors = 4, depth = 0 }
+local surface, alb, nrm, emi = { sprite = s0 }, { sprite = s1 }, { sprite = s2 }, { sprite = s3 }
 local drop = target(W, H)
 local lamp = target(W, H)
 -- Static sheets can survive many frames at one yaw. Only vegetation
@@ -96,12 +84,10 @@ local function texs(list)
 end
 
 local TEX_NONE <const> = texs({})
-local TEX_D0 <const> = texs({ dummy, dummy, cache, foliage })
-local TEX_D1 <const> = texs({ dhi, dummy, cache, foliage })
-local TEX_D2 <const> = texs({ dhi, dlo, cache, foliage })
-local TEX_DROP <const> = texs({ dhi, dlo, alb, emi })
-local TEX_LAMP <const> = texs({ dhi, dlo, alb, nrm, emi })
-local TEX_LIT <const> = texs({ dhi, dlo, alb, nrm, drop, emi, lamp })
+local TEX_SCENE <const> = texs({ dummy, dummy, cache, foliage })
+local TEX_DROP <const> = texs({ surface })
+local TEX_LAMP <const> = texs({ surface, dummy, dummy, nrm, emi })
+local TEX_LIT <const> = texs({ surface, dummy, alb, nrm, drop, emi, lamp })
 local TEX_BRIGHT <const> = texs({ lit_buf, emi, alb })
 local TEX_BLUR_H <const> = texs({ bloom_a })
 local TEX_BLUR_V <const> = texs({ bloom_b })
@@ -111,8 +97,6 @@ local function param(slot, k, a, b, c, d)
 	return lit.param(slot, k * 2, a, b, dummy.sprite) .. lit.param(slot, k * 2 + 1, c, d, dummy.sprite)
 end
 
-local gt = { dhi, dlo, alb, nrm, emi }
-local gtex = { TEX_D0, TEX_D1, TEX_D2, TEX_D2, TEX_D2 }
 local presets = { scene.tod[4], scene.tod[5], scene.tod[6], scene.tod[2] }
 local angle, preset, now = 0, 1, 0
 
@@ -388,7 +372,7 @@ local function project(x, y, z)
 end
 
 -- The level is much wider than the view. Index by map column once and
--- reuse the projected positions and sheet batches in all five passes.
+-- group model placements by sheet to avoid texture changes between instances.
 local function columns(list)
 	local result = {}
 	for _, item in ipairs(list) do
@@ -450,7 +434,7 @@ end
 
 for _, o in ipairs(scene.ground) do
 	o.u, o.v = 32768 + round(o[3] * 128), 32768 + round(o[4] * 128)
-	o.id = scene.frames[o[5]].id
+	o.rect = scene.frames[o[5]].rect
 end
 for _, b in ipairs(scene.buildings) do
 	local m = scene.models[b[4]]
@@ -464,6 +448,20 @@ for _, b in ipairs(scene.buildings) do
 	b.high = b.radius * 0.6 + (m.z + m.layers) * RISE / m.scale
 	b.flags = 16384 | b[5]
 	if b[5] & 18 ~= 0 then b.flags = b.flags | 8192 end
+end
+
+-- The same crop applies to every camera angle. Compile these parameter
+-- packets once, outside the rendering loop.
+do
+	local bounds = datalist.parse(file.load(PATH .. "bounds.dl"))
+	for _, m in ipairs(scene.models) do
+		local b = bounds[m.name]
+		local packets = {}
+		for i = 1, #b, 4 do
+			packets[#packets + 1] = param(PUT, i // 4, b[i], b[i+1] or 0, b[i+2] or 0, b[i+3] or 0)
+		end
+		m.bounds = table.concat(packets)
+	end
 end
 
 -- At each arbitrary yaw, rasterize each visible model just once. Use the
@@ -489,6 +487,7 @@ local function rasterize(sheet, c, s, wind)
 		m.cached = m.count > 0 or (not rotated and not wind and m.cached)
 		if m.cached then
 			local slot = m.cell
+			batch:add(m.bounds)
 			batch:add(
 				lit.push(
 					STACK,
@@ -506,11 +505,23 @@ local function rasterize(sheet, c, s, wind)
 	end
 end
 
+-- Geometry changes only on a new pose, camera move, level change or wind tick.
+-- Keep water, light flicker, sun transitions and UI on the real frame clock.
+local last = {}
 local function surfaces()
 	local a = math.rad(angle)
 	local c, s = math.cos(a), math.sin(a)
 	X, Y = 35.5 * (c - s), -35.5 * (c + s)
 	local dir = (1 - heading - round(angle / 45)) % 8
+	local frame = speed == 0 and floor(now * 5.5) % 4 or ((speed > 3.6 and 12 or 4) + floor(gait * 8))
+	if not study and last.angle == angle and now - foliage.time < .1
+		and last.x == camera.x and last.y == camera.y and last.u == player.x and last.v == player.y
+		and last.frame == frame and last.dir == dir and last.clipX == xClip and last.clipY == yClip then
+		return dir, false
+	end
+	last.angle = not study and angle or nil
+	last.x, last.y, last.u, last.v = camera.x, camera.y, player.x, player.y
+	last.dir, last.frame, last.clipX, last.clipY = dir, frame, xClip, yClip
 	local n = 0
 	if not study then
 		n = gather()
@@ -529,72 +540,68 @@ local function surfaces()
 	px, py = project(player.x, player.y, pz)
 	-- Keep the cutaway at ground level so the foreground can hide the legs.
 	local cutY = py + math.min(pz, 0) * RISE
-	local frame = speed == 0 and floor(now * 5.5) % 4 or ((speed > 3.6 and 12 or 4) + floor(gait * 8))
-	local row = frame * 16 + dir
+	local row = frame * 64
 	local sideX = 2048 | (Y < 0 and 0 or 4096)
 	local sideY = 2048 | (X > 0 and 8192 or 12288)
-	for mode = 1, 5 do
-		local slot = mode < 3 and MAX or PUT
-		local tower = mode < 3 and DEPTH or STACK
-		batch:pass(gt[mode].pass)
-		batch:add(gtex[mode])
-		local lift = study and spread and 15 or 0
-		local height = sample.layers * RISE / sample.scale
-		local gaps = ((sample.layers - 1) // 18) * lift
-		local magnify = study
-				and math.min(6, (329 - gaps) / (height + math.max(sample.x, sample.y) * 62 / sample.scale))
-			or 1
-		batch:add(param(slot, 7, c, s, magnify, lift))
-		batch:add(param(slot, 6, now, px, cutY, study and slices or 160))
-		batch:add(param(slot, 5, math.max(0, pz), 0, 0, 0))
-		for i = 1, n do
-			local o = visible[i]
-			local f = o[6]
-			batch:add(lit.push(slot, mode, f, o.id, o.x, o.y, 0, o.u, o.v))
-			if f & 512 ~= 0 then
-				batch:add(lit.push(slot, mode, f | sideX, o.id, o.x, o.y, 0, o.u, o.v))
-				batch:add(lit.push(slot, mode, f | sideY, o.id, o.x, o.y, 0, o.u, o.v))
-			end
-		end
-		if study then
-			batch:add(
-				lit.push(
-					tower,
-					mode,
-					256,
-					sample.id,
-					400,
-					226 + (height * magnify + gaps) / 2,
-					0,
-					sample.layers,
-					sample.scale
-				)
-			)
-		else
-			batch:add(lit.push(slot, mode, 4, actor[row + (mode == 4 and 8 or 0)], round(px) - 32, round(py) - 62, pz))
-			-- Group placements by sheet to keep texture changes out of the inner loop.
-			for _, m in ipairs(scene.models) do
-				for i = 1, m.count do
-					local b = m.placements[i]
-					batch:add(
-						lit.push(
-							slot,
-							mode,
-							b.flags,
-							m.id,
-							b.x,
-							b.y,
-							m.z + b[3] * m.scale,
-							m.cell * 256 + m.layers,
-							m.scale
-						)
-					)
-				end
-				if mode == 5 then m.count = 0 end
-			end
+	-- One depth-tested pass writes height/flags, albedo, normals and emission together.
+	batch:pass(scenePass)
+	batch:add(TEX_SCENE)
+	local lift = study and spread and 15 or 0
+	local height = sample.layers * RISE / sample.scale
+	local gaps = ((sample.layers - 1) // 18) * lift
+	local magnify = study
+			and math.min(6, (329 - gaps) / (height + math.max(sample.x, sample.y) * 62 / sample.scale))
+		or 1
+	batch:add(param(SURFACE, 7, c, s, magnify, lift))
+	batch:add(param(SURFACE, 6, now, px, cutY, study and slices or 160))
+	batch:add(param(SURFACE, 5, math.max(0, pz), dir * 64, row, scene.frames[1][3]))
+	for i = 1, n do
+		local o = visible[i]
+		local f = o[6]
+		batch:add(lit.push(SURFACE, 1, f, tiles, o.x, o.y, o.rect, o.u, o.v))
+		if f & 512 ~= 0 then
+			batch:add(lit.push(SURFACE, 1, f | sideX, tiles, o.x, o.y, o.rect, o.u, o.v))
+			batch:add(lit.push(SURFACE, 1, f | sideY, tiles, o.x, o.y, o.rect, o.u, o.v))
 		end
 	end
-	return dir
+	if study then
+		batch:add(
+			lit.push(
+				LAYERS,
+				1,
+				256,
+				sample.id,
+				400,
+				226 + (height * magnify + gaps) / 2,
+				0,
+				sample.layers,
+				sample.scale
+			)
+		)
+	else
+		batch:add(lit.push(SURFACE, 1, 4, actor, round(px) - 32, round(py) - 62, pz, 64, 64))
+		-- Group placements by sheet to keep texture changes out of the inner loop.
+		for _, m in ipairs(scene.models) do
+			for i = 1, m.count do
+				local b = m.placements[i]
+				batch:add(
+					lit.push(
+						SURFACE,
+						1,
+						b.flags,
+						m.id,
+						b.x,
+						b.y,
+						m.z + b[3] * m.scale,
+						m.cell * 256 + m.layers,
+						m.scale
+					)
+				)
+			end
+			m.count = 0
+		end
+	end
+	return dir, true
 end
 
 local sunX, sunY
@@ -604,16 +611,12 @@ local function shadows(t, dir)
 	local x, y = sunX / t.sun[3], sunY / t.sun[3]
 	batch:pass(drop.pass)
 	batch:add(TEX_DROP)
+	local u, v = round(px) + 0.5, round(py) - 1 - ((dir >= 2 and dir <= 6) and 2 or 0)
+	batch:add(param(PUT, 4, u, v, pz, study and 0 or 1))
 	batch:add(param(PUT, 5, 35.5 * (x - y), 17.75 * (x + y) - RISE, 2.25, 0))
 	batch:add(param(PUT, 6, camera.x, camera.y, shadowPhase, 2))
 	batch:add(param(PUT, 7, X, Y, px, py))
 	batch:add(lit.push(PUT, DROP, 0, sunMask, 0, 0, 0, W, H))
-	if not study then
-		local u, v = round(px) + 0.5, round(py) - 1 - ((dir >= 2 and dir <= 6) and 2 or 0)
-		batch:add(param(MAX, 5, u, v, 8, 3.2))
-		batch:add(param(MAX, 6, pz, 0.15, 0.62, 0))
-		batch:add(lit.push(MAX, DROP, 0, dummy.sprite, u - 11, v - 6, 0, 22, 12))
-	end
 end
 
 local function lights(t)
@@ -657,7 +660,7 @@ local function relight(tt)
 	batch:pass(lit_buf.pass)
 	batch:add(TEX_LIT)
 	batch:add(
-		param(PUT, 0, 0, 0, tt.sh_str, ao_str)
+		param(PUT, 0, now, 0, tt.sh_str, ao_str)
 			.. param(PUT, 1, sunX, sunY, tt.sun[3], tt.emi)
 			.. param(PUT, 2, tt.lit[1], tt.lit[2], tt.lit[3], tt.bg_lum)
 			.. param(PUT, 3, tt.shade[1], tt.shade[2], tt.shade[3], 0)
@@ -930,11 +933,14 @@ function callback.frame()
 		angle = (angle + turn * dt) % 360
 		if not study then advance(dt) end
 	end
-	local dir = surfaces()
+	local dir, changed = surfaces()
 	local light = daylight(dt)
 	music()
 	fountainSound()
-	shadows(light, dir)
+	if changed or last.phase ~= shadowPhase then
+		shadows(light, dir)
+		last.phase = shadowPhase
+	end
 	lights(light)
 	relight(light)
 	hud()

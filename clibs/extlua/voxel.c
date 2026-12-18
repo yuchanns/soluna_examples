@@ -106,16 +106,13 @@ pipeline_put(sg_pipeline_desc *desc) {
 }
 
 static void
-pipeline_max(sg_pipeline_desc *desc) {
+pipeline_surface(sg_pipeline_desc *desc) {
 	layout(desc);
-	desc->colors[0].blend = (sg_blend_state) {
-		.enabled = true,
-		.src_factor_rgb = SG_BLENDFACTOR_ONE,
-		.dst_factor_rgb = SG_BLENDFACTOR_ONE,
-		.op_rgb = SG_BLENDOP_MAX,
-		.src_factor_alpha = SG_BLENDFACTOR_ONE,
-		.dst_factor_alpha = SG_BLENDFACTOR_ONE,
-		.op_alpha = SG_BLENDOP_MAX,
+	desc->color_count = 4;
+	desc->depth = (sg_depth_state) {
+		.pixel_format = SG_PIXELFORMAT_DEPTH,
+		.write_enabled = true,
+		.compare = SG_COMPAREFUNC_GREATER_EQUAL,
 	};
 }
 
@@ -138,8 +135,8 @@ pipeline_stack(sg_pipeline_desc *desc) {
 }
 
 static void
-pipeline_depth(sg_pipeline_desc *desc) {
-	pipeline_max(desc);
+pipeline_layers(sg_pipeline_desc *desc) {
+	pipeline_surface(desc);
 	desc->primitive_type = SG_PRIMITIVETYPE_TRIANGLES;
 }
 
@@ -150,9 +147,9 @@ static const struct material_hook hooks_put[] = {
 	{ NULL, { NULL } },
 };
 
-static const struct material_hook hooks_max[] = {
-	{ "shader", { .shader = voxel_shader_desc } },
-	{ "pipeline", { .pipeline = pipeline_max } },
+static const struct material_hook hooks_surface[] = {
+	{ "shader", { .shader = geometry_shader_desc } },
+	{ "pipeline", { .pipeline = pipeline_surface } },
 	{ "submit", { .submit = submit } },
 	{ NULL, { NULL } },
 };
@@ -165,15 +162,15 @@ static const struct material_hook hooks_add[] = {
 };
 
 static const struct material_hook hooks_stack[] = {
-	{ "shader", { .shader = voxel_shader_desc } },
+	{ "shader", { .shader = stacks_shader_desc } },
 	{ "pipeline", { .pipeline = pipeline_stack } },
 	{ "submit", { .submit = submit } },
 	{ NULL, { NULL } },
 };
 
-static const struct material_hook hooks_depth[] = {
-	{ "shader", { .shader = voxel_shader_desc } },
-	{ "pipeline", { .pipeline = pipeline_depth } },
+static const struct material_hook hooks_layers[] = {
+	{ "shader", { .shader = geometry_shader_desc } },
+	{ "pipeline", { .pipeline = pipeline_layers } },
 	{ "submit", { .submit = submit } },
 	{ NULL, { NULL } },
 };
@@ -255,12 +252,12 @@ luaopen_ext_material_voxel(lua_State *L) {
 	lua_setfield(L, -2, "instance_size");
 	material_push_hooks(L, hooks_stack);
 	lua_setfield(L, -2, "hooks_stack");
-	material_push_hooks(L, hooks_depth);
-	lua_setfield(L, -2, "hooks_depth");
+	material_push_hooks(L, hooks_layers);
+	lua_setfield(L, -2, "hooks_layers");
 	material_push_hooks(L, hooks_put);
 	lua_setfield(L, -2, "hooks_put");
-	material_push_hooks(L, hooks_max);
-	lua_setfield(L, -2, "hooks_max");
+	material_push_hooks(L, hooks_surface);
+	lua_setfield(L, -2, "hooks_surface");
 	material_push_hooks(L, hooks_add);
 	lua_setfield(L, -2, "hooks_add");
 	return 1;

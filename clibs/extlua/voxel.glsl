@@ -77,6 +77,16 @@ void main() {
 		qr.z = float(layer);
 		qz = wh;
 		uv = c * (wh + 2.0) - 1.0;
+		if ((mode & 255u) == 7u) {
+			// One conservative rectangle per row of eight layers, with a
+			// one-texel guard for the subpixel samples in sampleLayer.
+			int row = layer / 8;
+			vec4 bounds = row < 4 ? p0 : row < 8 ? p1 : row < 12 ? p2 : row < 16 ? p3 : p4;
+			int box = int(bounds[row & 3]);
+			vec2 lo = 2.*vec2(box & 63, (box >> 6) & 63);
+			vec2 hi = 2.*vec2((box >> 12) & 63, (box >> 18) & 63);
+			uv = box == 0 ? vec2(0.) : mix(lo-1.,min(hi,wh)+1.,c);
+		}
 		vec2 q = (uv - rc.zw) * vec2(1,-1) / pos.w;
 		// Wind is a displacement in the world, driven by the same clock in all passes.
 		if ((flags & 8192u) != 0u) {
@@ -100,7 +110,11 @@ void main() {
 			xy = pos.xy + iso(turn(q), z);
 			uv = q;
 			qr.zw = pos.zw;
-			qz = rc.xy * .5;
+			// The tile sheet has 142-pixel columns. Rows have varying heights.
+			int tile = int(src.z);
+			qs.xy += vec2(float(tile & 15) * p5.w, (tile >> 4) & 2047);
+			qs.z = 0.;
+			qz = vec2(p5.w * .5, tile >> 15);
 		} else {
 			uv = c * ((mode & 255u) == 0u ? vec2(0.0) : pos.zw);
 			xy = pos.xy + uv;
@@ -110,16 +124,8 @@ void main() {
 }
 @end
 
-@fs fs
+@block common
 layout(binding=0) uniform texture2D t0;
-layout(binding=1) uniform texture2D t1;
-layout(binding=2) uniform texture2D t2;
-layout(binding=3) uniform texture2D t3;
-layout(binding=4) uniform texture2D t4;
-layout(binding=5) uniform texture2D t5;
-layout(binding=6) uniform texture2D t6;
-layout(binding=7) uniform texture2D t7;
-
 layout(binding=0) uniform sampler smp;
 
 in vec2 uv;
@@ -136,13 +142,7 @@ flat in vec4 f5;
 flat in vec4 f6;
 flat in vec4 f7;
 flat in uint kind;
-out vec4 frag_color;
 
-const uint DHI = 1u;
-const uint DLO = 2u;
-const uint ALB = 3u;
-const uint NRM = 4u;
-const uint EMI = 5u;
 const uint DROP = 6u;
 const uint CACHE = 7u;
 const uint LAMP = 8u;
@@ -217,22 +217,6 @@ float zof(int d) {
 	return float(d) / 65535.0 * 6.5 - 2.0;
 }
 
-int stored(ivec2 p) {
-	ivec2 q = clamp(p, ivec2(0), ivec2(RES) - 1);
-	return byte(fetch(t1, q).r) * 256 + byte(fetch(t2, q).r);
-}
-
-vec3 enc_hdr(vec3 c) {
-	vec3 x = max(c, vec3(0.0));
-	return sqrt(x / (1.0 + x));
-}
-
-vec3 dec_hdr(vec3 c) {
-	vec3 x = clamp(c, vec3(0.0), vec3(0.996));
-	vec3 s = x * x;
-	return s / max(vec3(1e-4), 1.0 - s);
-}
-
 vec3 rgb2hsv(vec3 c) {
 	float mx = max(c.r, max(c.g, c.b));
 	float mn = min(c.r, min(c.g, c.b));
@@ -247,6 +231,200 @@ vec3 rgb2hsv(vec3 c) {
 	}
 	float s = mx > 1e-6 ? d / mx : 0.0;
 	return vec3(h, s, mx);
+}
+
+@end
+
+@block slices
+// Project each stack once per visible model. Store the winning voxel for all its placements.
+vec3 sampleLayer() {
+	ivec2 coord = ivec2(0);
+	vec2 ray = 1.224744871 * vec2(f7.x + f7.y, f7.y - f7.x);
+	int hit = 5;
+	for (int i=0; i<5; ++i) {
+		float offset = (2.0-float(i))*.247;
+		coord = ivec2(floor(uv + ray * offset));
+		if (any(lessThan(coord,ivec2(0))) || any(greaterThanEqual(coord,ivec2(qz)))) continue;
+		ivec2 p = ivec2(qs.xy + .5) + coord * ivec2(2,1);
+		vec4 normal = fetch(t0,p+ivec2(1,0));
+		if (normal.a > .01) { hit=i; break; }
+	}
+	return vec3(vec2(coord),float(hit));
+}
+@end
+
+@fs stack_fs
+@include_block common
+@include_block slices
+out vec4 frag_color;
+void main() {
+	vec3 hit = sampleLayer();
+	if (hit.z == 5.) discard;
+	frag_color = vec4(hit.xy, qr.z, hit.z+1.) / 255.;
+}
+@end
+
+@fs surface_fs
+@include_block common
+layout(binding=3) uniform texture2D t3;
+layout(binding=4) uniform texture2D t4;
+@include_block slices
+layout(location=0) out vec4 height_flags;
+layout(location=1) out vec4 albedo;
+layout(location=2) out vec4 normal;
+layout(location=3) out vec4 emission;
+void main() {
+	uint flags = kind >> 8;
+	ivec2 frag = ivec2(gl_FragCoord.xy);
+	vec4 alb, nr;
+	vec3 em;
+	float z;
+	uint mat_id;
+	if ((flags & (256u | 16384u)) != 0u) {
+		ivec2 p;
+		if ((flags & 16384u) != 0u) {
+			vec4 hit = (flags & 8192u)!=0u ? fetch(t4, ivec2(uv)) : fetch(t3, ivec2(uv));
+			ivec4 cell = ivec4(hit*255. + .5);
+			if (cell.w == 0) discard;
+			ivec2 q = ivec2(cell.z % 8, cell.z / 8) * ivec2(qz + .5) + cell.xy;
+			p = ivec2(qs.xy + .5) + q * ivec2(2,1);
+			z = (qs.z + float(cell.z) + .5 + (3.-float(cell.w))*.247) * qs.w;
+			// Cut away only obstructions in front of the hero. Dither
+			// the transition so a narrow gate never hides the player.
+			vec2 delta = vec2(frag) - f6.yz;
+			vec2 e = (delta + vec2(0.,24.)) / vec2(23.,35.);
+			if ((flags & F_STAIR_GVEG)==0u && z > f5.x + max(0.,-delta.y/RISE) + .04 &&
+				dot(e,e) < .65+.035*float(BAYER[(frag.x&3)+4*(frag.y&3)])) discard;
+
+			nr = fetch(t0,p+ivec2(1,0));
+		} else {
+			vec3 hit = sampleLayer();
+			if (hit.z == 5.) discard;
+			ivec2 q = ivec2(hit.xy);
+			p = ivec2(qs.xy + .5) + q * ivec2(2,1);
+			z = qs.z + (2.-hit.z)*.247*qs.w;
+			nr = fetch(t0, p+ivec2(1,0));
+		}
+		alb = fetch(t0,p);
+		mat_id = uint(byte(alb.a)) & 15u;
+		int kindE = byte(alb.a) >> 4;
+		em = vec3(0);
+		if (mat_id == MAT_WATER) {
+			float phase = fract(z*5.21 + dot(vec2(p)-qs.xy,vec2(.0355,.034)));
+			int seed = int(phase*65535. + .5);
+			alb.rgb = vec3(float(seed >> 8),float(seed & 255),0.)/255.;
+			em = vec3(0,18,22)/255.;
+		} else if (kindE==1) {
+			em = vec3(97,80,52)/255.0;
+		} else if (kindE==2) {
+			em = vec3(147,44,12)/255.0;
+		} else if (kindE==3) {
+			em = vec3(34,22,8)/255.0;
+		}
+	} else if ((flags & F_CHAR) != 0u) {
+		ivec2 p = ivec2(qs.xy+f5.yz) + ivec2(floor(uv));
+		alb = fetch(t0,p);
+		if (alb.a < .5) discard;
+		z = qs.z + max(0.0, 62.0-uv.y)/RISE + .085;
+		vec3 hsv = rgb2hsv(alb.rgb);
+		if (hsv.y < 0.25 && hsv.z < 0.45) mat_id = MAT_METAL;
+		else if (hsv.x < 40.0 && hsv.y > 0.15 && hsv.y < 0.55 && hsv.z > 0.70) mat_id = MAT_SKIN;
+		else mat_id = MAT_CLOTH;
+		nr = vec4(fetch(t0,p+ivec2(512,0)).rgb,168.0/255.0);
+		em = vec3(0);
+	} else {
+		vec2 tex = uv;
+		bool ground = (flags & 3584u) != 0u;
+		bool side = (flags & 2048u) != 0u;
+		float gz = (flags & 1024u) != 0u ? -.46 : 0.0;
+		int edge = int(flags >> 12);
+		if (ground) {
+			vec2 q = uv;
+			if (side) {
+
+				// Use the second, independent coordinate for the depth down a cliff.
+				gz = -0.49 * sideDepth;
+				if (edge < 2) q.x=.491; else q.y=.491;
+			}
+			tex = qr.zw + vec2((q.x-q.y)*35.5,(q.x+q.y)*17.75-RISE*gz);
+		}
+		ivec2 p = ivec2(qs.xy) + clamp(ivec2(floor(tex)),ivec2(0),ivec2(qz)-1);
+		alb = fetch(t0,p);
+		if (ground && alb.a < .5) {
+			tex = qr.zw + vec2((uv.x-uv.y)*35.5*.93,(uv.x+uv.y)*17.75*.93-RISE*gz);
+			p = ivec2(qs.xy) + clamp(ivec2(floor(tex)),ivec2(0),ivec2(qz)-1);
+			alb = fetch(t0,p);
+		}
+		if (alb.a < .5) discard;
+		vec4 h = fetch(t0,p+ivec2(0,int(qz.y)));
+		z = float(byte(h.r)*256 + byte(h.g) - 32768)/8192.0;
+		if (ground) z = side ? gz : max(gz,z);
+		z += qs.z;
+		mat_id = uint(byte(h.b)) & 15u;
+		nr = fetch(t0,p+ivec2(int(qz.x),0));
+		if (edge==1) nr.r = 1.0 - nr.r;
+		if (edge==3) nr.g = 1.0 - nr.g;
+		if (side && mat_id != MAT_WATER) {
+			float lip = sideDepth * 21.3;
+			vec3 daub = vec3(104,114,136);
+			if (lip < 2.0) daub = vec3(167,138,111);
+			else if (lip < 3.3) daub = vec3(120,97,90);
+			else if (lip < 4.) daub = vec3(114,113,131);
+			else if (lip > 19.5) daub = vec3(98,105,125);
+			alb.rgb = daub / 255.;
+			nr = vec4(edge<2 ? vec3(edge==0 ? 1.:0.,.5,.5) : vec3(.5,edge==2 ? 1.:0.,.5), .42);
+			mat_id = MAT_STONE;
+		}
+		em = fetch(t0,p+ivec2(qz)).rgb;
+	}
+
+	// The same quantized height drives the depth test and all later lookups.
+	// Equal heights keep the last placement, including alpha-tested cutaways.
+	int d = depth(z);
+	gl_FragDepth = float(d) / 65535.;
+	uint hi = ((flags & 3u) << 4) | ((flags & 48u) << 2);
+	if ((flags & 2048u) != 0u) hi |= A_GATE;
+	if ((flags & 20224u) != 0u) {
+		vec2 a = nr.xy - .5;
+		nr.xy = .5 + vec2(f7.x*a.x-f7.y*a.y, f7.y*a.x+f7.x*a.y);
+	}
+	uint ef = ((flags & 4u)>>2) | ((flags & 128u)>>6) | ((flags & 64u)>>4);
+	if (dot(floor(em*255.+.5),vec3(1.)) > 30.) ef |= 8u;
+	albedo = vec4(alb.rgb,float(mat_id | hi)/255.);
+	normal = nr;
+	emission = vec4(em,float(ef)/255.);
+	height_flags = vec4(float(d >> 8), float(d & 255), float(mat_id | hi), float(ef))/255.;
+}
+@end
+
+@fs fs
+@include_block common
+layout(binding=1) uniform texture2D t1;
+layout(binding=2) uniform texture2D t2;
+layout(binding=3) uniform texture2D t3;
+layout(binding=4) uniform texture2D t4;
+layout(binding=5) uniform texture2D t5;
+layout(binding=6) uniform texture2D t6;
+layout(binding=7) uniform texture2D t7;
+out vec4 frag_color;
+
+// The first attachment packs both bytes of height and the two sets of material flags.
+int unpackDepth(vec4 v) {
+	return int(dot(v.rg,vec2(65280.,255.))+.5);
+}
+int stored(ivec2 p) {
+	return unpackDepth(fetch(t1,p));
+}
+
+vec3 enc_hdr(vec3 c) {
+	vec3 x = max(c, vec3(0.0));
+	return sqrt(x / (1.0 + x));
+}
+
+vec3 dec_hdr(vec3 c) {
+	vec3 x = clamp(c, vec3(0.0), vec3(0.996));
+	vec3 s = x * x;
+	return s / max(vec3(1e-4), 1.0 - s);
 }
 
 vec3 hsv2rgb(float h, float s, float v) {
@@ -347,11 +525,33 @@ vec3 mat_shadow_tint(uint mat, vec3 tod_tint) {
 }
 
 // Compute height-proportional 3D cast shadow (R) + grounded Contact AO (G) in Pass 6 (DROP, 800x450).
-// High-elevation 2D isometric sun casts down-right (+du, +dv) proportional to real object height:
-//   - tiny flowers/grass -> 2-3 px
-//   - boulders/railings/crates -> 6-9 px
-//   - buildings/roof eaves -> 16-24 px (real porch eave shadow!)
-//   - trees (maple/pine/ginkgo/bamboo) -> REAL layered canopy silhouettes (zero fake oval pancakes!)
+// Test four consecutive ray samples together. Empty intervals need no material lookup.
+vec4 shadowTap(ivec2 p) {
+	ivec2 q = clamp(p,ivec2(0),ivec2(RES)-1);
+	return all(equal(p,q)) ? fetch(t1,q) : vec4(0.);
+}
+float blocker(vec4 cell, float zq, float z, float dz, bool is_floor, bool is_rec) {
+	float ray = z + dz;
+	float shade = 0.;
+	if (zq >= ray - .020 && zq <= ray + .56 && zq > z + .022) {
+		uint a = uint(byte(cell.z));
+		uint e = uint(byte(cell.w));
+		if ((a & A_TREE) != 0u) {
+			if (zq <= ray + .34 && zq > z + .14) shade = .88;
+		} else if ((a & A_LOW_PLANT) != 0u) {
+			if (is_floor && dz <= .65 && zq >= ray - .012 && zq <= ray + .09) shade = .78;
+		} else if ((e & E_CHAR) != 0u) {
+			if (is_rec && zq <= ray + .09) shade = .96;
+		} else {
+			bool roof = (a & 15u) == MAT_ROOF;
+			bool allow = is_rec || ((roof || dz >= .22) && zq > z + .18);
+			if (allow && zq > z + .030 && zq >= ray - .012 &&
+				((roof && ray >= .32) || zq <= ray + .16)) shade = 1.;
+		}
+	}
+	return shade;
+}
+
 vec2 trace_2d_shadow_and_ao(ivec2 frag, float z, uint alb_a, uint emi_a, vec2 ray_uv, float max_h) {
 	uint mat = alb_a & 15u;
 	bool is_floor = (alb_a & A_FLOOR) != 0u;
@@ -362,57 +562,28 @@ vec2 trace_2d_shadow_and_ao(ivec2 frag, float z, uint alb_a, uint emi_a, vec2 ra
 	float cast_sh = 0.0;
 	float ao = 0.0;
 
-	// 1. Exact 3D sun-ray heightfield intersection toward unified scene sun (<=1px fine steps, ZERO self-shadowing!)
-	// Strict invariants:
-	//   - zq > z + 0.025 (NEVER self-hit the starting flat floor or micro-bevel!)
-	//   - ray_z - 0.012 <= zq <= ray_z + thick (exact 3D intersection; foreground occluders with zq >> ray_z are rejected!)
-	//   - non-floor 3D objects (!is_rec, e.g. chiseled boulders) require dz >= 0.22 so sloped rock facets NEVER self-shadow!
 	if (!is_tree && !is_char && max_h > 0.1) {
-		float dz = 0.036;
-		for (int i = 0; i < 96; i++) {
-			if (dz > max_h) break;
-			ivec2 q = frag + ivec2(floor(ray_uv * dz + 0.5));
-			if (q.x < 0 || q.y < 0 || q.x >= int(RES.x) || q.y >= int(RES.y)) break;
-			int dq = stored(q);
-			if (dq != 0) {
-				float zq = zof(dq);
-				float ray_z = z + dz;
-				if (zq > z + 0.022) {
-					uint qa = uint(byte(fetch(t3, q).a));
-					uint qmat = qa & 15u;
-					bool q_tree = (qa & A_TREE) != 0u;
-					bool q_low = (qa & A_LOW_PLANT) != 0u;
-					uint qe = uint(byte(fetch(t4, q).a));
-					bool q_char = (qe & E_CHAR) != 0u;
-
-					if (q_tree) {
-						// Volumetric tree canopy (maple/pine/ginkgo): real crown depth thickness
-						if (zq >= ray_z - 0.020 && zq <= ray_z + 0.34 && zq > z + 0.14) {
-							cast_sh = max(cast_sh, 0.88);
-						}
-					} else if (q_low) {
-						// Low shrubs, flowers, ferns, grass, bamboo: delicate grounded shadow on floor only
-						if (is_floor && dz <= 0.65 && zq >= ray_z - 0.012 && zq <= ray_z + 0.09) {
-							cast_sh = max(cast_sh, 0.78);
-						}
-					} else if (q_char) {
-						// Thin vertical 2D character sprite: exact silhouette intersection (head + body + swordbox!)
-						if (is_rec && zq >= ray_z - 0.020 && zq <= ray_z + 0.090) {
-							cast_sh = max(cast_sh, 0.96);
-						}
-					} else if (zq > z + 0.030) {
-						// Solid architecture, roofs, lanterns, boulders, crates, stairs, railings:
-						bool is_roof_solid = (qmat == MAT_ROOF) && (ray_z >= 0.32);
-						float thick = is_roof_solid ? 0.56 : 0.16;
-						bool allow = is_rec || (qmat == MAT_ROOF && zq > z + 0.18) || (dz >= 0.22 && zq > z + 0.18);
-						if (allow && zq >= ray_z - 0.012 && zq <= ray_z + thick) {
-							cast_sh = max(cast_sh, 1.0);
-						}
-					}
-				}
-			}
-			if (cast_sh>=1.) break;
-			dz += (i < 60) ? 0.016 : 0.030;
+		float dz = .036;
+		for (int i = 0; i < 96; i += 4) {
+			float stepZ = i < 60 ? .016 : .030;
+			vec4 t;
+			t.x = dz;
+			t.y = t.x + stepZ;
+			t.z = t.y + stepZ;
+			t.w = t.z + stepZ;
+			dz = t.w + stepZ;
+			ivec2 p = frag + ivec2(floor(ray_uv*t.x+.5));
+			if (any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,ivec2(RES)))) break;
+			vec4 a = fetch(t1,p);
+			vec4 b = shadowTap(frag + ivec2(floor(ray_uv*t.y+.5)));
+			vec4 c = shadowTap(frag + ivec2(floor(ray_uv*t.z+.5)));
+			vec4 d = shadowTap(frag + ivec2(floor(ray_uv*t.w+.5)));
+			vec4 h = vec4(zof(unpackDepth(a)),zof(unpackDepth(b)),zof(unpackDepth(c)),zof(unpackDepth(d)));
+			if (all(lessThan(h, z+t-.020)) || all(greaterThan(h, z+t+.56))) continue;
+			float u = max(blocker(a,h.x,z,t.x,is_floor,is_rec),blocker(b,h.y,z,t.y,is_floor,is_rec));
+			float v = max(blocker(c,h.z,z,t.z,is_floor,is_rec),blocker(d,h.w,z,t.w,is_floor,is_rec));
+			cast_sh = max(cast_sh,max(u,v));
+			if (cast_sh >= 1.) break;
 		}
 	}
 
@@ -426,10 +597,11 @@ vec2 trace_2d_shadow_and_ao(ivec2 frag, float z, uint alb_a, uint emi_a, vec2 ra
 		for (int k = 0; k < 8; k++) {
 			ivec2 q = frag + offs[k];
 			if (q.x < 0 || q.y < 0 || q.x >= int(RES.x) || q.y >= int(RES.y)) continue;
-			int dq = stored(q);
+			vec4 cell = fetch(t1,q);
+			int dq = unpackDepth(cell);
 			if (dq == 0) continue;
-			uint qa = uint(byte(fetch(t3, q).a));
-			uint qe = uint(byte(fetch(t4, q).a));
+			uint qa = uint(byte(cell.z));
+			uint qe = uint(byte(cell.w));
 			if ((qa & A_TREE) != 0u || (qe & E_CHAR) != 0u) continue;
 			float dz = zof(dq) - z;
 			bool q_low = (qa & A_LOW_PLANT) != 0u;
@@ -447,9 +619,10 @@ vec2 trace_2d_shadow_and_ao(ivec2 frag, float z, uint alb_a, uint emi_a, vec2 ra
 		for (int dy = 1; dy <= 5; dy++) {
 			ivec2 q = frag - ivec2(0, dy);
 			if (q.y < 0) continue;
-			uint qmat = uint(byte(fetch(t3, q).a)) & 15u;
+			vec4 cell = fetch(t1,q);
+			uint qmat = uint(byte(cell.z)) & 15u;
 			if (qmat == MAT_ROOF) {
-				int dq = stored(q);
+				int dq = unpackDepth(cell);
 				if (dq != 0 && zof(dq) > z + 0.05) {
 					ao = max(ao, dy <= 2 ? 0.78 : (dy <= 4 ? 0.50 : 0.28));
 				}
@@ -470,202 +643,46 @@ float gauss(float x, float s) {
 
 void main() {
 	uint m = kind & 255u;
-	uint flags = kind >> 8;
 	ivec2 frag = ivec2(gl_FragCoord.xy);
 
-	// CACHE draws layers from bottom to top with alpha testing. The last
-	// occupied sample identifies the topmost voxel along this pixel's ray.
-	// Store local XY, layer and subsample so every placement can reuse it
-	// with its own elevation, lighting and occlusion, even on another atlas.
-	if (m <= EMI || m == CACHE) {
-		vec4 alb, nr;
-		vec3 em;
-		float z;
-		uint mat_id;
-		if ((flags & (256u | 16384u)) != 0u) {
-			ivec2 p;
-			if ((flags & 16384u) != 0u) {
-				vec4 hit = (flags & 8192u)!=0u ? fetch(t4, ivec2(uv)) : fetch(t3, ivec2(uv));
-				ivec4 cell = ivec4(hit*255. + .5);
-				if (cell.w == 0) discard;
-				ivec2 q = ivec2(cell.z % 8, cell.z / 8) * ivec2(qz + .5) + cell.xy;
-				p = ivec2(qs.xy + .5) + q * ivec2(2,1);
-				z = (qs.z + float(cell.z) + .5 + (3.-float(cell.w))*.247) * qs.w;
-				// Cut away only obstructions in front of the hero. Dither
-				// the transition so a narrow gate never hides the player.
-				vec2 delta = vec2(frag) - f6.yz;
-				vec2 e = (delta + vec2(0.,24.)) / vec2(23.,35.);
-				if ((flags & F_STAIR_GVEG)==0u && z > f5.x + max(0.,-delta.y/RISE) + .04 &&
-					dot(e,e) < .65+.035*float(BAYER[(frag.x&3)+4*(frag.y&3)])) discard;
-
-				nr = fetch(t0,p+ivec2(1,0));
-			} else {
-				vec2 ray = 1.224744871 * vec2(f7.x + f7.y, f7.y - f7.x);
-				nr = vec4(0);
-				p = ivec2(0);
-				z = qs.z;
-				for (int i=0; i<5; ++i) {
-					float offset = (2.0-float(i))*.247;
-					ivec2 q = ivec2(floor(uv + ray * offset));
-					if (any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(qz)))) continue;
-					p = ivec2(qs.xy + .5) + q * ivec2(2,1);
-					nr = fetch(t0, p+ivec2(1,0));
-					if (nr.a > .01) {
-						if (m == CACHE) {
-							frag_color = vec4(vec2(q), qr.z, float(i+1)) / 255.;
-							return;
-						}
-						z += offset * qs.w;
-						break;
-					}
-				}
-				if (nr.a <= .01) discard;
-			}
-			alb = fetch(t0,p);
-			mat_id = uint(byte(alb.a)) & 15u;
-			int kindE = byte(alb.a) >> 4;
-			em = vec3(0);
-			if (mat_id == MAT_WATER) {
-				float phase = z*5.21 + f6.x*3.0 + dot(vec2(p),vec2(.0355,.034));
-				float crest = smoothstep(.68,.84,fract(phase));
-				alb.rgb = mix(vec3(43,183,205),vec3(172,243,235),crest)/255.0;
-				em = mix(vec3(0,18,22),vec3(60,75,61),crest)/255.0;
-			} else if (kindE==1) {
-				em = vec3(97,80,52)/255.0;
-			} else if (kindE==2) {
-				em = vec3(147,44,12)/255.0;
-			} else if (kindE==3) {
-				em = vec3(34,22,8)/255.0;
-			}
-		} else if ((flags & F_CHAR) != 0u) {
-			ivec2 p = ivec2(qs.xy) + ivec2(floor(uv));
-			alb = fetch(t0,p);
-			if (alb.a < .5) discard;
-			z = qs.z + max(0.0, 62.0-uv.y)/RISE + .085;
-			vec3 hsv = rgb2hsv(alb.rgb);
-			if (hsv.y < 0.25 && hsv.z < 0.45) mat_id = MAT_METAL;
-			else if (hsv.x < 40.0 && hsv.y > 0.15 && hsv.y < 0.55 && hsv.z > 0.70) mat_id = MAT_SKIN;
-			else mat_id = MAT_CLOTH;
-			nr = vec4(alb.rgb,168.0/255.0);
-			em = vec3(0);
-		} else {
-			vec2 tex = uv;
-			bool ground = (flags & 3584u) != 0u;
-			bool side = (flags & 2048u) != 0u;
-			float gz = (flags & 1024u) != 0u ? -.46 : 0.0;
-			int edge = int(flags >> 12);
-			if (ground) {
-				vec2 q = uv;
-				if (side) {
-
-					// Use the second, independent coordinate for the depth down a cliff.
-					gz = -0.49 * sideDepth;
-					if (edge < 2) q.x=.491; else q.y=.491;
-				}
-				tex = qr.zw + vec2((q.x-q.y)*35.5,(q.x+q.y)*17.75-RISE*gz);
-			}
-			ivec2 p = ivec2(qs.xy) + clamp(ivec2(floor(tex)),ivec2(0),ivec2(qz)-1);
-			alb = fetch(t0,p);
-			if (ground && alb.a < .5) {
-				tex = qr.zw + vec2((uv.x-uv.y)*35.5*.93,(uv.x+uv.y)*17.75*.93-RISE*gz);
-				p = ivec2(qs.xy) + clamp(ivec2(floor(tex)),ivec2(0),ivec2(qz)-1);
-				alb = fetch(t0,p);
-			}
-			if (alb.a < .5) discard;
-			vec4 h = fetch(t0,p+ivec2(0,int(qz.y)));
-			z = float(byte(h.r)*256 + byte(h.g) - 32768)/8192.0;
-			if (ground) z = side ? gz : max(gz,z);
-			z += qs.z;
-			mat_id = uint(byte(h.b)) & 15u;
-			nr = fetch(t0,p+ivec2(int(qz.x),0));
-			if (edge==1) nr.r = 1.0 - nr.r;
-			if (edge==3) nr.g = 1.0 - nr.g;
-			if (side && mat_id != MAT_WATER) {
-				float lip = sideDepth * 21.3;
-				vec3 daub = vec3(104,114,136);
-				if (lip < 2.0) daub = vec3(167,138,111);
-				else if (lip < 3.3) daub = vec3(120,97,90);
-				else if (lip < 4.) daub = vec3(114,113,131);
-				else if (lip > 19.5) daub = vec3(98,105,125);
-				alb.rgb = daub / 255.;
-				nr = vec4(edge<2 ? vec3(edge==0 ? 1.:0.,.5,.5) : vec3(.5,edge==2 ? 1.:0.,.5), .42);
-				mat_id = MAT_STONE;
-			}
-			em = fetch(t0,p+ivec2(qz)).rgb;
-		}
-		int d = depth(z);
-		if (m == DHI) {
-			frag_color = vec4(float(d >> 8) / 255.0, 0.0, 0.0, 1.0);
-			return;
-		}
-		if ((d >> 8) != byte(fetch(t1,frag).r)) discard;
-		if (m == DLO) {
-			frag_color = vec4(float(d & 255) / 255.0, 0.0, 0.0, 1.0);
-			return;
-		}
-		if (d != stored(frag)) discard;
-		if (m == ALB) {
-			uint hi = ((flags & 3u) << 4) | ((flags & 48u) << 2);
-			if ((flags & 2048u) != 0u) hi |= A_GATE;
-			frag_color = vec4(alb.rgb,float(mat_id | hi)/255.0);
-		} else if (m == NRM) {
-			if ((flags & 20224u) != 0u) {
-				vec2 a = nr.xy - .5;
-				nr.xy = .5 + vec2(f7.x*a.x-f7.y*a.y, f7.y*a.x+f7.x*a.y);
-			}
-			frag_color = nr;
-		} else {
-			uint ef = ((flags & 4u)>>2) | ((flags & 128u)>>6) | ((flags & 64u)>>4);
-			frag_color = vec4(em,float(ef)/255.0);
-		}
-		return;
-	}
-// --- Pass 6: DROP (800x450 full-scene height-proportional cast shadow + Contact AO, plus character foot shadow) ---
+	// --- Pass 6: DROP (800x450 full-scene height-proportional cast shadow + Contact AO, plus character foot shadow) ---
 	if (m == DROP) {
-		int d = stored(frag);
+		vec4 surface = fetch(t1,frag);
+		int d = unpackDepth(surface);
 		if (d == 0)
 			discard;
-		uint alb_a = uint(byte(fetch(t3, frag).a));
-		uint emi_a = uint(byte(fetch(t4, frag).a)); // t4 = emi in TEX_DROP
+		uint alb_a = uint(byte(surface.z));
+		uint emi_a = uint(byte(surface.w));
 		float z = zof(d);
-		if (f6.w > 1.5) {
-			// Full-screen height-proportional shadow raymarch + Contact AO (PUT)
-			// A world-space shadow mask keeps the projection on the lower
-			// plane even where the occluder is outside the screen. One
-			// channel per time of day, at 32 samples per terrain cell.
-			bool flatTile = (alb_a & (A_FLOOR | A_GATE)) == A_FLOOR;
-			vec2 delta = vec2(frag) - f7.zw;
-			bool nearHero = abs(delta.x)<65. && abs(delta.y)<90.;
-			float rangeZ = flatTile && !nearHero ? 0. : f5.z;
-			vec2 sh_ao = trace_2d_shadow_and_ao(frag, z, alb_a, emi_a, f5.xy, rangeZ);
-			if (flatTile) {
-				vec2 dxy = gl_FragCoord.xy - vec2(400.,240.);
-				dxy.y = 2.*(dxy.y + z*RISE);
-				vec2 q = vec2(f7.x*dxy.x - f7.y*dxy.y, f7.y*dxy.x + f7.x*dxy.y);
-				vec2 world = f6.xy + q/dot(f7.xy, f7.xy);
-				ivec2 texel = ivec2(floor((world+4.5)*32.));
-				if (all(greaterThanEqual(texel,ivec2(0))) && all(lessThan(texel,ivec2(qr.xy)))) {
-					vec4 mask = fetch(t0,ivec2(qs.xy)+texel);
-					int slot = int(f6.z) & 3;
-					float baked = mix(mask[slot], mask[(slot+1)&3], fract(f6.z));
-					sh_ao.x = max(sh_ao.x, baked);
-				}
+		// Full-screen height-proportional shadow raymarch + Contact AO (PUT)
+		// A world-space shadow mask keeps the projection on the lower
+		// plane even where the occluder is outside the screen. One
+		// channel per time of day, at 32 samples per terrain cell.
+		bool flatTile = (alb_a & (A_FLOOR | A_GATE)) == A_FLOOR;
+		vec2 delta = vec2(frag) - f7.zw;
+		bool nearHero = abs(delta.x)<65. && abs(delta.y)<90.;
+		float rangeZ = flatTile && !nearHero ? 0. : f5.z;
+		vec2 sh_ao = trace_2d_shadow_and_ao(frag, z, alb_a, emi_a, f5.xy, rangeZ);
+		if (flatTile) {
+			vec2 dxy = gl_FragCoord.xy - vec2(400.,240.);
+			dxy.y = 2.*(dxy.y + z*RISE);
+			vec2 q = vec2(f7.x*dxy.x - f7.y*dxy.y, f7.y*dxy.x + f7.x*dxy.y);
+			vec2 world = f6.xy + q/dot(f7.xy, f7.xy);
+			ivec2 texel = ivec2(floor((world+4.5)*32.));
+			if (all(greaterThanEqual(texel,ivec2(0))) && all(lessThan(texel,ivec2(qr.xy)))) {
+				vec4 mask = fetch(t0,ivec2(qs.xy)+texel);
+				int slot = int(f6.z) & 3;
+				float baked = mix(mask[slot], mask[(slot+1)&3], fract(f6.z));
+				sh_ao.x = max(sh_ao.x, baked);
 			}
-			frag_color = vec4(sh_ao.x, sh_ao.y, 0.0, 1.0);
-			return;
 		}
-		// Compact grounded character foot contact oval (MAX blend on G channel)
-		bool is_rec = ((alb_a & A_FLOOR) != 0u) || ((emi_a & E_STAIR_GVEG) != 0u);
-		if (!is_rec || (emi_a & E_CHAR) != 0u)
-			discard;
-		if (z > f6.x + f6.y)
-			discard;
-		vec2 p = (vec2(frag) + 0.5 - f5.xy) / max(f5.zw, vec2(1.0));
-		float r2 = dot(p, p);
-		if (r2 > 1.0)
-			discard;
-		float foot_ao = r2 < 0.55 ? f6.z : f6.z * 0.52;
-		frag_color = vec4(0.0, foot_ao, 0.0, 1.0);
+		bool receiver = (alb_a & A_FLOOR) != 0u || (emi_a & E_STAIR_GVEG) != 0u;
+		if (receiver && (emi_a & E_CHAR) == 0u && z <= f4.z + .15 && f4.w > 0.) {
+			vec2 p = (gl_FragCoord.xy - f4.xy) / vec2(8.,3.2);
+			float r2 = dot(p,p);
+			if (r2 < 1.) sh_ao.y = max(sh_ao.y, r2 < .55 ? .62 : .62*.52);
+		}
+		frag_color = vec4(sh_ao,0.,1.);
 		return;
 	}
 
@@ -674,7 +691,8 @@ void main() {
 	// from frag toward its exact 3D emitter (f7.yz, f7.w), producing overlapping multi-light "flower petal"
 	// shadows where one light's shadow is softly illuminated and tinted by neighboring lights!
 	if (m == LAMP) {
-		int d = stored(frag);
+		vec4 surface = fetch(t1,frag);
+		int d = unpackDepth(surface);
 		if (d == 0)
 			discard;
 		vec2 p_xy = vec2(frag) + 0.5;
@@ -701,33 +719,33 @@ void main() {
 		vec3 ldir = normalize(vec3(scr_d.x * 0.018 + scr_d.y * 0.018, -scr_d.x * 0.018 + scr_d.y * 0.018, max(0.32, ez - z + 0.45)));
 		float nl = self_char ? 1.0 : (0.62 + 0.38 * max(0.0, dot(n, ldir)));
 		f *= nl;
+		// Even full visibility cannot round this contribution up to one 8-bit step.
+		if (max(max(f6.r,f6.g),f6.b)*f6.w*f < 2./255.) discard;
 
 		// Per-light 3D visibility raymarch (skipped on the emitter itself & on the hero's own body pixels; ZERO self-shadowing!)
 		float vis = 1.0;
 		float dist = length(scr_d);
-		uint self_alb_a = uint(byte(fetch(t3, frag).a));
+		uint self_alb_a = uint(byte(surface.z));
 		bool self_rec = ((self_alb_a & A_FLOOR) != 0u) || ((emi_a & E_STAIR_GVEG) != 0u);
 		if (!self_char && !self_emi && dist > 6.0) {
 			int steps = clamp(int(dist * 0.55), 10, 40);
-			float t0 = max(0.05, 3.0 / dist);
-			float t1 = max(t0, 1.0 - 10.0 / dist);
+			float startT = max(0.05, 3.0 / dist);
+			float endT = max(startT, 1.0 - 10.0 / dist);
 			float occ = 0.0;
 			for (int i = 0; i < 40; i++) {
 				if (i >= steps) break;
-				float t = mix(t0, t1, (float(i) + 0.5) / float(steps));
+				float t = mix(startT, endT, (float(i) + 0.5) / float(steps));
 				ivec2 q = ivec2(floor(mix(p_xy, emit_xy, t)));
 				if (q.x < 0 || q.y < 0 || q.x >= int(RES.x) || q.y >= int(RES.y)) break;
-				int dq = stored(q);
-				if (dq == 0) continue;
+				vec4 cell = fetch(t1,q);
+				int dq = unpackDepth(cell);
 				float zq = zof(dq);
-				if (zq <= z + 0.022) continue; // NEVER self-shadow flat floor or stepping stones!
 				float ray_z = mix(z, ez, t);
-				if (ray_z < z + 0.018) continue;
-				vec4 qem = fetch(t5, q);
-				if (qem.r + qem.g + qem.b > 0.12) continue;
-				uint qa = uint(byte(fetch(t3, q).a));
+				if (zq <= z + .022 || ray_z < z + .018 || zq < ray_z - .030 || zq > ray_z + .50) continue;
+				uint qe = uint(byte(cell.w));
+				if ((qe & 8u) != 0u) continue;
+				uint qa = uint(byte(cell.z));
 				uint qmat = qa & 15u;
-				uint qe = uint(byte(qem.a));
 				bool q_char = (qe & E_CHAR) != 0u;
 				bool q_tree = (qa & A_TREE) != 0u;
 				bool q_low = (qa & A_LOW_PLANT) != 0u;
@@ -778,6 +796,12 @@ void main() {
 			alb_a = uint(byte(a.a));
 			uint emi_a = uint(byte(em.a));
 			uint mat = alb_a & 15u;
+			if (mat == MAT_WATER && (alb_a & A_FLOOR) == 0u) {
+				float phase = float(unpackDepth(a))/65535. + f0.x*3.;
+				float crest = smoothstep(.68,.84,fract(phase));
+				a.rgb = floor(mix(vec3(43,183,205),vec3(172,243,235),crest)+.5)/255.;
+				em.rgb = floor(mix(vec3(0,18,22),vec3(60,75,61),crest)+.5)/255.;
+			}
 			bool is_cust = (emi_a & E_CUSTOM) != 0u;
 			bool is_cust_lf = is_cust && (mat == MAT_LEAF || mat == MAT_PETAL);
 			bool is_cust_rk = is_cust && (mat == MAT_STONE);
@@ -919,7 +943,7 @@ void main() {
 				ivec2 q = clamp(p + ivec2(dx, dy), ivec2(0), ivec2(RES) - 1);
 				vec3 lin = dec_hdr(fetch(t1, q).rgb);
 				vec3 em = fetch(t2, q).rgb;
-				uint mat = uint(byte(fetch(t3, q).a)) & 15u;
+				uint mat = uint(byte(fetch(t3,q).a)) & 15u;
 				float lum = dot(lin, LUMA);
 				bool emi_or_water = (em.r + em.g + em.b > 0.06) || (mat == MAT_WATER);
 				float w = emi_or_water ? clamp((lum - 0.25) / 0.55, 0.0, 1.0) : clamp((lum - 0.92) / 0.55, 0.0, 1.0);
@@ -985,3 +1009,5 @@ void main() {
 @end
 
 @program voxel vs fs
+@program geometry vs surface_fs
+@program stacks vs stack_fs

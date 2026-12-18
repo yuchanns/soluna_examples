@@ -5,4 +5,4 @@ global <const> none
 
 local ctx <const> = ...
 
-return voxel.make(ctx, 1, voxel.hooks_max, "voxel-max")
+return voxel.make(ctx, 1, voxel.hooks_surface, "voxel-surface")

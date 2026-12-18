@@ -5,4 +5,4 @@ global <const> none
 
 local ctx <const> = ...
 
-return voxel.make(ctx, 4, voxel.hooks_depth, "voxel-depth", 960)
+return voxel.make(ctx, 4, voxel.hooks_layers, "voxel-layers", 960)
