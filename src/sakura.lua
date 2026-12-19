@@ -168,7 +168,7 @@ for _, s in ipairs(scene.sprites) do
 end
 
 local function target(w, h)
-	local pass, sprite = soluna.target(w, h)
+	local pass, sprite = soluna.target { width = w, height = h }
 	return { pass = pass, sprite = sprite }
 end
 
@@ -228,10 +228,12 @@ end
 
 resize(args.width, args.height)
 
+local sakura_tex = assert(soluna.material_id "sakura_texture")
+
 local function pass(dst, mode, input, ...)
 	batch:pass(dst.pass)
 	for i = 1, select("#", ...) do
-		batch:add(matsakura.texture((select(i, ...)).sprite))
+		batch:add((select(i, ...)).sprite, 0, 0, sakura_tex)
 	end
 	batch:add(matsakura.pass(input.sprite, mode, day, time, mouse_x, mouse_y))
 end

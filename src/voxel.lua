@@ -43,7 +43,7 @@ end
 local actor, sunMask, tiles = load()
 local HW <const>, HH <const> = W // 2, H // 2
 local function target(w, h)
-	local pass, sprite = soluna.target(w, h)
+	local pass, sprite = soluna.target { width = w, height = h }
 	return { pass = pass, sprite = sprite }
 end
 

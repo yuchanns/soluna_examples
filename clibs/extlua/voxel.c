@@ -109,11 +109,8 @@ static void
 pipeline_surface(sg_pipeline_desc *desc) {
 	layout(desc);
 	desc->color_count = 4;
-	desc->depth = (sg_depth_state) {
-		.pixel_format = SG_PIXELFORMAT_DEPTH,
-		.write_enabled = true,
-		.compare = SG_COMPAREFUNC_GREATER_EQUAL,
-	};
+	desc->depth.write_enabled = true;
+	desc->depth.compare = SG_COMPAREFUNC_GREATER_EQUAL;
 }
 
 static void

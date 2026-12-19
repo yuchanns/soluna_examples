@@ -1,9 +1,5 @@
 local matsakura = require "ext.material.sakura"
 
-local ctx = ...
-
-matsakura.set_texture_id(ctx.id)
-
 local textures = matsakura.textures
 if not textures then
 	textures = {}

@@ -28,7 +28,6 @@ struct sakura_inst {
 };
 
 static int material_id = 0;
-static int texture_id = 0;
 
 static material_error
 submit_sakura(const struct material_item *item, void *out) {
@@ -62,12 +61,6 @@ lset_material_id(lua_State *L) {
 }
 
 static int
-lset_texture_id(lua_State *L) {
-	texture_id = luaL_checkinteger(L, 1);
-	return 0;
-}
-
-static int
 lpass(lua_State *L) {
 	static const char *modes[] = { "light", "water", "bright", "blur_x", "blur_y", "grade", NULL };
 	struct pass_data d;
@@ -84,14 +77,6 @@ lpass(lua_State *L) {
 }
 
 static int
-ltexture(lua_State *L) {
-	struct material_push_item item = {
-		.sprite = luaL_checkinteger(L, 1) - 1,
-	};
-	return material_push(L, texture_id, &item);
-}
-
-static int
 ltexture_view(lua_State *L) {
 	luaL_checktype(L, 1, LUA_TUSERDATA);
 	lua_getiuservalue(L, 1, 1);
@@ -103,9 +88,7 @@ luaopen_ext_material_sakura(lua_State *L) {
 	luaL_checkversion(L);
 	luaL_Reg l[] = {
 		{ "set_material_id", lset_material_id },
-		{ "set_texture_id", lset_texture_id },
 		{ "pass", lpass },
-		{ "texture", ltexture },
 		{ "view", ltexture_view },
 		{ "instance_size", NULL },
 		{ "hooks", NULL },
